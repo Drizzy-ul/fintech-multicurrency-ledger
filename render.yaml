@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: fintech-multicurrency-ledger
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        value: sqlite:///./fintech_ledger.db
+      - key: STORAGE_DIR
+        value: ./storage/statements
