@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import settings
 from app.database import engine, Base
@@ -21,12 +22,10 @@ logger = logging.getLogger("fintech-ledger")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Create tables if they do not exist
     logger.info("Initializing database schema...")
     Base.metadata.create_all(bind=engine)
     logger.info("Database initialized successfully.")
     yield
-    # Shutdown
     logger.info("Shutting down FinTech Ledger Application.")
 
 
@@ -39,29 +38,30 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
-from starlette.middleware.base import BaseHTTPMiddleware
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """
-    Applies defense-in-depth HTTP security headers to protect financial transactions
-    against MIME-sniffing, clickjacking, and sensitive data caching.
+    Applies modern HTTP security headers (per OWASP & Modern Web Guidance)
+    to protect financial transactions against MIME-sniffing, clickjacking, and proxy caching.
     """
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=()"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
 
 app.add_middleware(SecurityHeadersMiddleware)
 
-# Hardened CORS configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
@@ -77,7 +77,6 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-# Mount Static Files & Dashboard UI
 static_dir = os.path.join(os.path.dirname(__file__), "static")
 if os.path.exists(static_dir):
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
@@ -98,7 +97,6 @@ def serve_dashboard():
     }
 
 
-# Register API Routers
 app.include_router(api_v1_router, prefix="/api")
 
 

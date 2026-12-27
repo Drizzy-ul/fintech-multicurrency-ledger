@@ -1,6 +1,6 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.models.user import User
@@ -19,11 +19,10 @@ def run_ledger_audit(
     db: Session = Depends(get_db)
 ):
     """
-    Executes a system-wide mathematical integrity audit across all journal entries and postings.
-    Guarantees zero-sum balance and verifies Debits == Credits across every currency.
+    Executes a system-wide mathematical integrity audit across all journal entries, postings,
+    and wallet balances. Verifies Debits == Credits across every currency and zero balance drift.
     """
-    audit_report = LedgerService.audit_ledger_integrity(db)
-    return audit_report
+    return LedgerService.audit_ledger_integrity(db)
 
 
 @router.get("/history", response_model=List[LedgerPostingResponse])
@@ -43,7 +42,7 @@ def get_user_ledger_postings(
     if currency:
         query = query.filter(LedgerPosting.currency == currency.upper())
 
-    postings = query.order_by(LedgerPosting.created_at.desc()).limit(limit).all()
+    postings = query.order_by(LedgerPosting.created_at.desc(), LedgerPosting.id.desc()).limit(limit).all()
     return postings
 
 
@@ -54,12 +53,59 @@ def get_journal_entry_by_reference(
     db: Session = Depends(get_db)
 ):
     """
-    Fetches the atomic journal entry along with all corresponding debit and credit legs.
+    Fetches an atomic journal entry along with all debit and credit legs.
+    Enforces authorization (caller must be a participant) and masks counterparties' private balances.
     """
-    entry = db.query(JournalEntry).filter(JournalEntry.reference_id == reference_id).first()
+    entry = (
+        db.query(JournalEntry)
+        .options(joinedload(JournalEntry.postings).joinedload(LedgerPosting.wallet))
+        .filter(JournalEntry.reference_id == reference_id)
+        .first()
+    )
     if not entry:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Journal entry with reference '{reference_id}' not found."
         )
-    return entry
+
+    is_participant = any(
+        p.wallet is not None and p.wallet.user_id == current_user.id
+        for p in entry.postings
+    )
+    if not is_participant:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to view this journal entry."
+        )
+
+    # Mask counterparty wallet_id and balance_after so peer balances are never leaked in P2P journals
+    sanitized_postings = []
+    for p in entry.postings:
+        is_own_wallet = p.wallet is not None and p.wallet.user_id == current_user.id
+        sanitized_postings.append(
+            LedgerPostingResponse(
+                id=p.id,
+                wallet_id=p.wallet_id if is_own_wallet else None,
+                account_type=p.account_type.value if hasattr(p.account_type, "value") else str(p.account_type),
+                currency=p.currency,
+                direction=p.direction.value if hasattr(p.direction, "value") else str(p.direction),
+                amount=p.amount,
+                balance_after=p.balance_after if is_own_wallet else None,
+                created_at=p.created_at,
+            )
+        )
+
+    return JournalEntryResponse(
+        id=entry.id,
+        reference_id=entry.reference_id,
+        entry_type=entry.entry_type.value if hasattr(entry.entry_type, "value") else str(entry.entry_type),
+        description=entry.description,
+        status=entry.status.value if hasattr(entry.status, "value") else str(entry.status),
+        source_currency=entry.source_currency,
+        target_currency=entry.target_currency,
+        exchange_rate=entry.exchange_rate,
+        fee_amount=entry.fee_amount,
+        fee_currency=entry.fee_currency,
+        created_at=entry.created_at,
+        postings=sanitized_postings,
+    )

@@ -1,5 +1,4 @@
 from decimal import Decimal
-from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -8,7 +7,12 @@ from app.models.user import User
 from app.models.wallet import Wallet
 from app.schemas.wallet import WalletResponse, DepositRequest, UserWalletsOverview
 from app.schemas.ledger import JournalEntryResponse
-from app.services.ledger_service import LedgerService, WalletNotFoundError
+from app.services.ledger_service import (
+    LedgerService,
+    WalletNotFoundError,
+    WalletInactiveError,
+    IdempotencyConflictError,
+)
 from app.services.fx_service import fx_service
 from app.api.deps import get_current_user
 from app.config import settings
@@ -24,13 +28,11 @@ async def get_my_wallets(
     """
     Returns all wallets (GHS, USD, GBP) for the authenticated user and calculates total USD equivalent.
     """
-    wallets = db.query(Wallet).filter(Wallet.user_id == current_user.id).all()
-    
-    # If user has missing wallets, initialize them
+    wallets = db.query(Wallet).filter(Wallet.user_id == current_user.id).order_by(Wallet.id.asc()).all()
+
     if len(wallets) < len(settings.SUPPORTED_CURRENCIES):
         wallets = LedgerService.initialize_user_wallets(db, current_user, settings.SUPPORTED_CURRENCIES)
 
-    # Calculate approximate portfolio balance in USD
     total_usd = Decimal("0.00")
     for w in wallets:
         if w.currency == "USD":
@@ -102,5 +104,9 @@ def deposit_funds(
         return journal_entry
     except WalletNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except WalletInactiveError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except IdempotencyConflictError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

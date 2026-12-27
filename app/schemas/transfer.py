@@ -1,13 +1,24 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Optional
-from pydantic import BaseModel, Field, EmailStr
+from typing import Dict, Optional
+from pydantic import BaseModel, Field, EmailStr, field_validator
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+class FXRatesResponse(BaseModel):
+    rates: Dict[str, str]
+    timestamp: datetime
 
 
 class FXQuoteRequest(BaseModel):
-    source_currency: str = Field(..., description="Source currency (e.g. USD, GHS, GBP)")
-    target_currency: str = Field(..., description="Target currency (e.g. USD, GHS, GBP)")
-    amount: Decimal = Field(..., gt=Decimal("0.00"), description="Source amount to convert")
+    source_currency: str = Field(..., min_length=3, max_length=3, description="Source currency (USD, GHS, GBP)")
+    target_currency: str = Field(..., min_length=3, max_length=3, description="Target currency (USD, GHS, GBP)")
+    amount: Decimal = Field(..., ge=Decimal("0.01"), le=Decimal("1000000000.00"), description="Source amount to convert (>= 0.01)")
 
 
 class FXQuoteResponse(BaseModel):
@@ -22,22 +33,27 @@ class FXQuoteResponse(BaseModel):
     expires_at: datetime
     is_cached: bool
 
+    @field_validator("expires_at", mode="after")
+    @classmethod
+    def normalize_expires_at(cls, v: datetime) -> datetime:
+        return _ensure_utc(v)
+
 
 class CurrencyConvertRequest(BaseModel):
-    source_currency: str = Field(..., description="Currency to convert from")
-    target_currency: str = Field(..., description="Currency to convert to")
-    amount: Decimal = Field(..., gt=Decimal("0.00"), description="Amount in source currency")
-    quote_id: Optional[str] = Field(default=None, description="Optional locked FX quote ID")
-    reference_id: Optional[str] = Field(default=None, description="Optional idempotency reference")
+    source_currency: str = Field(..., min_length=3, max_length=3, description="Currency to convert from")
+    target_currency: str = Field(..., min_length=3, max_length=3, description="Currency to convert to")
+    amount: Decimal = Field(..., ge=Decimal("0.01"), le=Decimal("1000000000.00"), description="Amount in source currency (>= 0.01)")
+    quote_id: Optional[str] = Field(default=None, max_length=64, description="Optional locked FX quote ID")
+    reference_id: Optional[str] = Field(default=None, max_length=64, description="Optional idempotency reference")
 
 
 class P2PTransferRequest(BaseModel):
     recipient_email: EmailStr = Field(..., description="Recipient user's registered email")
-    source_currency: str = Field(..., description="Source currency to send (e.g. USD)")
-    target_currency: str = Field(..., description="Target currency for recipient (e.g. GHS, GBP, USD)")
-    amount: Decimal = Field(..., gt=Decimal("0.00"), description="Amount to send in source currency")
-    description: Optional[str] = Field(default="P2P Transfer", description="Transfer memo/description")
-    reference_id: Optional[str] = Field(default=None, description="Optional idempotency reference")
+    source_currency: str = Field(..., min_length=3, max_length=3, description="Source currency to send (e.g. USD)")
+    target_currency: str = Field(..., min_length=3, max_length=3, description="Target currency for recipient (e.g. GHS, GBP, USD)")
+    amount: Decimal = Field(..., ge=Decimal("0.01"), le=Decimal("1000000000.00"), description="Amount to send in source currency (>= 0.01)")
+    description: Optional[str] = Field(default="P2P Transfer", max_length=200, description="Transfer memo/description")
+    reference_id: Optional[str] = Field(default=None, max_length=64, description="Optional idempotency reference")
 
 
 class TransferResponse(BaseModel):
@@ -53,3 +69,8 @@ class TransferResponse(BaseModel):
     fee_currency: str
     timestamp: datetime
     message: str
+
+    @field_validator("timestamp", mode="after")
+    @classmethod
+    def normalize_timestamp(cls, v: datetime) -> datetime:
+        return _ensure_utc(v)

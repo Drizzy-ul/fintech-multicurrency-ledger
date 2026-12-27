@@ -1,7 +1,13 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 class WalletResponse(BaseModel):
@@ -15,12 +21,17 @@ class WalletResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def normalize_timestamps(cls, v: datetime) -> datetime:
+        return _ensure_utc(v)
+
 
 class DepositRequest(BaseModel):
-    currency: str = Field(..., description="Currency code (GHS, USD, GBP)")
-    amount: Decimal = Field(..., gt=Decimal("0.00"), description="Deposit amount (must be positive)")
-    description: str = Field(default="External Wallet Deposit", description="Description of the deposit")
-    reference_id: Optional[str] = Field(default=None, description="Optional custom idempotency reference")
+    currency: str = Field(..., min_length=3, max_length=3, description="Currency code (GHS, USD, GBP)")
+    amount: Decimal = Field(..., ge=Decimal("0.01"), le=Decimal("1000000000.00"), description="Deposit amount (>= 0.01)")
+    description: str = Field(default="External Wallet Deposit", max_length=200, description="Description of the deposit")
+    reference_id: Optional[str] = Field(default=None, max_length=64, description="Optional custom idempotency reference")
 
 
 class UserWalletsOverview(BaseModel):

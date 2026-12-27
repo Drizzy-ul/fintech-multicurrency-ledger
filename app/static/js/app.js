@@ -1,27 +1,45 @@
 /**
- * Antigravity FinTech - Dashboard Interactive Application
+ * Antigravity FinTech - Interactive Multi-Currency Ledger Application
+ * Hardened against DOM XSS (zero untrusted innerHTML sinks), accessible native <dialog> modals,
+ * authenticated PDF Blob downloads, and strict quote consistency.
  */
 
 const API_BASE = '/api/v1';
 
-// Global State
+const DEMO_USERS = {
+  sender: {
+    email: 'demo.developer@antigravity.io',
+    password: 'FintechDev2026!',
+    full_name: 'Kofi Mensah',
+  },
+  peer: {
+    email: 'ama.boateng@antigravity.io',
+    password: 'FintechPeer2026!',
+    full_name: 'Ama Boateng',
+  },
+};
+
 const state = {
   token: localStorage.getItem('fintech_token') || null,
   user: null,
   wallets: [],
-  liveRates: { 'USD:GHS': null, 'USD:GBP': null, 'GBP:GHS': null },
   currentQuote: null,
   quoteTimerInterval: null,
   quoteTimeRemaining: 0,
+  authMode: 'login', // 'login' | 'register'
+  stmtPollInterval: null,
 };
 
-// UI Elements
 const elements = {
+  sidebar: document.getElementById('sidebar'),
+  sidebarBackdrop: document.getElementById('sidebar-backdrop'),
+  mobileMenuBtn: document.getElementById('mobile-menu-btn'),
+
   totalUsdEstimate: document.getElementById('total-usd-estimate'),
   usdBalance: document.getElementById('usd-balance'),
   ghsBalance: document.getElementById('ghs-balance'),
   gbpBalance: document.getElementById('gbp-balance'),
-  
+
   tickerUsdGhs: document.getElementById('ticker-usd-ghs'),
   tickerUsdGbp: document.getElementById('ticker-usd-gbp'),
   tickerGbpGhs: document.getElementById('ticker-gbp-ghs'),
@@ -33,17 +51,21 @@ const elements = {
   // Convert Form
   convertSrcCurr: document.getElementById('convert-source-currency'),
   convertTgtCurr: document.getElementById('convert-target-currency'),
+  btnSwapCurrencies: document.getElementById('btn-swap-currencies'),
   convertAmount: document.getElementById('convert-amount'),
   btnGetQuote: document.getElementById('btn-get-quote'),
   quotePreviewBox: document.getElementById('quote-preview-box'),
+  quoteSourceText: document.getElementById('quote-source-text'),
   quoteRateText: document.getElementById('quote-rate-text'),
   quoteFeeText: document.getElementById('quote-fee-text'),
   quotePayoutText: document.getElementById('quote-payout-text'),
+  quoteSecondsLeft: document.getElementById('quote-seconds-left'),
   quoteProgressBar: document.getElementById('quote-progress-bar'),
   btnExecuteConvert: document.getElementById('btn-execute-convert'),
 
   // P2P Form
   p2pRecipient: document.getElementById('p2p-recipient'),
+  btnFillDemoPeer: document.getElementById('btn-fill-demo-peer'),
   p2pSrcCurr: document.getElementById('p2p-src-curr'),
   p2pTgtCurr: document.getElementById('p2p-tgt-curr'),
   p2pAmount: document.getElementById('p2p-amount'),
@@ -65,38 +87,91 @@ const elements = {
   btnGenerateStmt: document.getElementById('btn-generate-statement'),
   stmtStatusBox: document.getElementById('stmt-status-box'),
 
-  // Modals
+  // Native Dialog Modals
   depositModal: document.getElementById('deposit-modal'),
+  depositForm: document.getElementById('deposit-form'),
+  depositCurrency: document.getElementById('deposit-currency'),
+  depositAmount: document.getElementById('deposit-amount'),
+  depositDesc: document.getElementById('deposit-desc'),
+  btnCancelDeposit: document.getElementById('btn-cancel-deposit'),
+  btnSubmitDeposit: document.getElementById('btn-submit-deposit'),
+
   authModal: document.getElementById('auth-modal'),
+  authForm: document.getElementById('auth-form'),
+  tabLogin: document.getElementById('tab-login'),
+  tabRegister: document.getElementById('tab-register'),
+  authNameGroup: document.getElementById('auth-name-group'),
+  authFullName: document.getElementById('auth-full-name'),
+  authEmail: document.getElementById('auth-email'),
+  authPassword: document.getElementById('auth-password'),
+  btnAuthSubmit: document.getElementById('btn-auth-submit'),
+  btnSignOut: document.getElementById('btn-sign-out'),
+
   toastContainer: document.getElementById('toast-container'),
 };
 
-// Toast notification helper
+// Safe DOM Icon helper
+function createIcon(iconClass) {
+  const i = document.createElement('i');
+  i.className = `fas ${iconClass}`;
+  i.setAttribute('aria-hidden', 'true');
+  return i;
+}
+
+function setButtonContent(button, iconClass, labelText) {
+  button.replaceChildren(createIcon(iconClass), document.createTextNode(` ${labelText}`));
+}
+
+// XSS-Safe Toast Notification Helper
 function showToast(message, type = 'info') {
   const toast = document.createElement('div');
   toast.className = `toast ${type}`;
-  toast.innerHTML = `
-    <i class="fas ${type === 'success' ? 'fa-check-circle' : type === 'error' ? 'fa-exclamation-circle' : 'fa-info-circle'}"></i>
-    <span>${message}</span>
-  `;
+
+  const iconName =
+    type === 'success' ? 'fa-check-circle' :
+    type === 'error' ? 'fa-exclamation-circle' :
+    'fa-info-circle';
+
+  const span = document.createElement('span');
+  span.textContent = String(message);
+
+  toast.append(createIcon(iconName), span);
   elements.toastContainer.appendChild(toast);
+
   setTimeout(() => {
     toast.style.opacity = '0';
     setTimeout(() => toast.remove(), 300);
-  }, 4000);
+  }, 4200);
 }
 
 // Format Currency
 function formatMoney(amount, currency) {
-  const num = parseFloat(amount) || 0;
+  const num = Number.parseFloat(amount);
+  const safeNum = Number.isFinite(num) ? num : 0;
   const symbols = { USD: '$', GBP: '£', GHS: 'GH₵ ' };
   const sym = symbols[currency] || `${currency} `;
-  return `${sym}${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `${sym}${safeNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-// Authenticated Fetch Wrapper
+// Parse FastAPI error payloads (strings or Pydantic 422 validation error arrays)
+function extractErrorMessage(data, fallback = 'Request failed') {
+  if (!data || !data.detail) return fallback;
+  if (typeof data.detail === 'string') return data.detail;
+  if (Array.isArray(data.detail)) {
+    return data.detail
+      .map((item) => {
+        const field = Array.isArray(item.loc) ? item.loc[item.loc.length - 1] : '';
+        const msg = item.msg || 'Invalid value';
+        return field ? `${field}: ${msg}` : msg;
+      })
+      .join('; ');
+  }
+  return fallback;
+}
+
+// Authenticated JSON Fetch Wrapper
 async function apiRequest(endpoint, options = {}) {
-  const headers = options.headers || {};
+  const headers = { ...(options.headers || {}) };
   if (state.token) {
     headers['Authorization'] = `Bearer ${state.token}`;
   }
@@ -110,106 +185,182 @@ async function apiRequest(endpoint, options = {}) {
   });
 
   if (response.status === 401) {
-    // Token expired or invalid
     state.token = null;
+    state.user = null;
     localStorage.removeItem('fintech_token');
     showAuthModal();
-    throw new Error('Unauthorized');
+    throw new Error('Session expired or unauthorized. Please sign in.');
   }
 
-  const data = await response.json();
+  const contentType = response.headers.get('content-type') || '';
+  const data = contentType.includes('application/json') ? await response.json() : null;
   if (!response.ok) {
-    throw new Error(data.detail || 'Request failed');
+    throw new Error(extractErrorMessage(data, `HTTP ${response.status}`));
   }
   return data;
 }
 
-// Auto Login / Demo Login
+// Native <dialog> Modal Controls + Modern Web Guidance closedby="any" Fallback
+function initDialogLightDismissFallbacks() {
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      dialog.addEventListener('click', (event) => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        const isDialogContent = (
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width
+        );
+        if (!isDialogContent) {
+          dialog.close();
+        }
+      });
+    }
+  }
+
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('close', () => {
+      dialog.returnValue = '';
+    });
+  }
+}
+
+function openDepositModal(curr = 'USD') {
+  elements.depositCurrency.value = curr;
+  if (!elements.depositModal.open) {
+    elements.depositModal.showModal();
+  }
+}
+
+function closeDepositModal() {
+  if (elements.depositModal.open) {
+    elements.depositModal.close();
+  }
+}
+
+function setAuthTab(mode) {
+  state.authMode = mode;
+  const isRegister = mode === 'register';
+  elements.tabLogin.classList.toggle('active', !isRegister);
+  elements.tabLogin.setAttribute('aria-selected', String(!isRegister));
+  elements.tabRegister.classList.toggle('active', isRegister);
+  elements.tabRegister.setAttribute('aria-selected', String(isRegister));
+  elements.authNameGroup.hidden = !isRegister;
+  elements.authPassword.setAttribute('autocomplete', isRegister ? 'new-password' : 'current-password');
+  setButtonContent(
+    elements.btnAuthSubmit,
+    isRegister ? 'fa-user-plus' : 'fa-right-to-bracket',
+    isRegister ? 'Create Account' : 'Sign In'
+  );
+}
+
+function showAuthModal() {
+  setAuthTab('login');
+  if (!elements.authModal.open) {
+    elements.authModal.showModal();
+  }
+}
+
+function closeAuthModal() {
+  if (elements.authModal.open) {
+    elements.authModal.close();
+  }
+}
+
+// Seed or Sign In Demo User Account
+async function ensureDemoAccountExists(account) {
+  try {
+    await fetch(`${API_BASE}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(account),
+    });
+  } catch (_) {
+    // Ignore network or duplicate registration
+  }
+}
+
+async function signInWithCredentials(email, password) {
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(extractErrorMessage(data, 'Invalid credentials'));
+  }
+  state.token = data.access_token;
+  localStorage.setItem('fintech_token', state.token);
+  state.user = await apiRequest('/auth/me');
+  updateUserUI();
+}
+
 async function ensureAuthenticated() {
+  // Provision demo peer in background so P2P transfers work seamlessly out of the box
+  await ensureDemoAccountExists(DEMO_USERS.peer);
+
   if (state.token) {
     try {
       state.user = await apiRequest('/auth/me');
       updateUserUI();
       return;
-    } catch (e) {
-      console.warn('Session expired, logging in default demo account...');
+    } catch (_) {
+      state.token = null;
+      localStorage.removeItem('fintech_token');
     }
   }
 
-  // Attempt default login or registration for seamless demo
   try {
-    const loginRes = await fetch(`${API_BASE}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'demo.developer@antigravity.io', password: 'FintechDev2026!' })
-    });
-
-    if (loginRes.ok) {
-      const data = await loginRes.json();
-      state.token = data.access_token;
-      localStorage.setItem('fintech_token', state.token);
-      state.user = await apiRequest('/auth/me');
-      updateUserUI();
-      return;
-    }
-
-    // Otherwise register demo user
-    const regRes = await fetch(`${API_BASE}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: 'demo.developer@antigravity.io',
-        password: 'FintechDev2026!',
-        full_name: 'Kofi Mensah'
-      })
-    });
-
-    if (regRes.ok) {
-      const loginRes2 = await fetch(`${API_BASE}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'demo.developer@antigravity.io', password: 'FintechDev2026!' })
-      });
-      const data2 = await loginRes2.json();
-      state.token = data2.access_token;
-      localStorage.setItem('fintech_token', state.token);
-      state.user = await apiRequest('/auth/me');
-      updateUserUI();
-    }
+    await ensureDemoAccountExists(DEMO_USERS.sender);
+    await signInWithCredentials(DEMO_USERS.sender.email, DEMO_USERS.sender.password);
   } catch (err) {
-    console.error('Auth error:', err);
+    console.error('Demo auto-login error:', err);
     showAuthModal();
   }
 }
 
 function updateUserUI() {
-  if (!state.user) return;
+  if (!state.user) {
+    elements.userName.textContent = 'Not signed in';
+    elements.userEmail.textContent = 'Click to sign in';
+    elements.userAvatar.textContent = '?';
+    return;
+  }
   elements.userName.textContent = state.user.full_name;
   elements.userEmail.textContent = state.user.email;
-  elements.userAvatar.textContent = state.user.full_name.charAt(0).toUpperCase();
+  elements.userAvatar.textContent = (state.user.full_name || 'U').trim().charAt(0).toUpperCase();
 }
 
-// Refresh Live Rates
+async function refreshAllUserData() {
+  if (!state.token) return;
+  await Promise.all([
+    refreshWallets(),
+    refreshLedgerHistory(),
+    runLedgerAudit(),
+  ]);
+}
+
+// Lightweight Live FX Ticker Refresh (does NOT create locked quotes)
 async function refreshLiveRates() {
   try {
-    const q1 = await apiRequest('/transfers/quote', {
-      method: 'POST',
-      body: JSON.stringify({ source_currency: 'USD', target_currency: 'GHS', amount: '1.00' })
-    });
-    const q2 = await apiRequest('/transfers/quote', {
-      method: 'POST',
-      body: JSON.stringify({ source_currency: 'USD', target_currency: 'GBP', amount: '1.00' })
-    });
-    const q3 = await apiRequest('/transfers/quote', {
-      method: 'POST',
-      body: JSON.stringify({ source_currency: 'GBP', target_currency: 'GHS', amount: '1.00' })
-    });
-
-    elements.tickerUsdGhs.textContent = `1 USD = ${parseFloat(q1.exchange_rate).toFixed(4)} GHS`;
-    elements.tickerUsdGbp.textContent = `1 USD = ${parseFloat(q2.exchange_rate).toFixed(4)} GBP`;
-    elements.tickerGbpGhs.textContent = `1 GBP = ${parseFloat(q3.exchange_rate).toFixed(4)} GHS`;
+    const res = await fetch(`${API_BASE}/transfers/rates`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const rates = data.rates || {};
+    if (rates['USD:GHS']) {
+      elements.tickerUsdGhs.textContent = `1 USD = ${Number.parseFloat(rates['USD:GHS']).toFixed(4)} GHS`;
+    }
+    if (rates['USD:GBP']) {
+      elements.tickerUsdGbp.textContent = `1 USD = ${Number.parseFloat(rates['USD:GBP']).toFixed(4)} GBP`;
+    }
+    if (rates['GBP:GHS']) {
+      elements.tickerGbpGhs.textContent = `1 GBP = ${Number.parseFloat(rates['GBP:GHS']).toFixed(4)} GHS`;
+    }
   } catch (e) {
-    console.warn('Rates refresh:', e);
+    console.warn('Rates refresh warning:', e);
   }
 }
 
@@ -219,98 +370,157 @@ async function refreshWallets() {
     const overview = await apiRequest('/wallets');
     state.wallets = overview.wallets || [];
 
-    const usd = state.wallets.find(w => w.currency === 'USD');
-    const ghs = state.wallets.find(w => w.currency === 'GHS');
-    const gbp = state.wallets.find(w => w.currency === 'GBP');
+    const usd = state.wallets.find((w) => w.currency === 'USD');
+    const ghs = state.wallets.find((w) => w.currency === 'GHS');
+    const gbp = state.wallets.find((w) => w.currency === 'GBP');
 
     elements.usdBalance.textContent = formatMoney(usd ? usd.balance : 0, 'USD');
     elements.ghsBalance.textContent = formatMoney(ghs ? ghs.balance : 0, 'GHS');
     elements.gbpBalance.textContent = formatMoney(gbp ? gbp.balance : 0, 'GBP');
-
     elements.totalUsdEstimate.textContent = formatMoney(overview.total_in_usd_estimate || 0, 'USD');
 
-    // Populate statement wallet selector
-    elements.stmtWalletSelect.innerHTML = '';
-    state.wallets.forEach(w => {
+    const previousSelection = elements.stmtWalletSelect.value;
+    elements.stmtWalletSelect.replaceChildren();
+    state.wallets.forEach((w) => {
       const opt = document.createElement('option');
-      opt.value = w.id;
-      opt.textContent = `${w.currency} Wallet (#${w.id}) - Bal: ${formatMoney(w.balance, w.currency)}`;
+      opt.value = String(w.id);
+      opt.textContent = `${w.currency} Wallet (#${w.id}) — Bal: ${formatMoney(w.balance, w.currency)}`;
       elements.stmtWalletSelect.appendChild(opt);
     });
+    if (previousSelection && state.wallets.some((w) => String(w.id) === previousSelection)) {
+      elements.stmtWalletSelect.value = previousSelection;
+    }
   } catch (err) {
     console.error('Wallets error:', err);
   }
 }
 
-// Refresh Double-Entry Ledger History
+// XSS-Safe Double-Entry Ledger Table Rendering
 async function refreshLedgerHistory() {
   try {
     const postings = await apiRequest('/ledger/history?limit=25');
-    elements.ledgerTableBody.innerHTML = '';
+    elements.ledgerTableBody.replaceChildren();
 
     if (!postings || postings.length === 0) {
-      elements.ledgerTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 24px; color: var(--text-sub);">No ledger transactions recorded yet.</td></tr>`;
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 5;
+      td.className = 'table-empty-cell';
+      td.textContent = 'No ledger transactions recorded yet. Fund a wallet to see double-entry postings.';
+      tr.appendChild(td);
+      elements.ledgerTableBody.appendChild(tr);
       return;
     }
 
-    postings.forEach(p => {
+    postings.forEach((p) => {
       const tr = document.createElement('tr');
       const isDebit = p.direction === 'DEBIT';
-      const dirClass = isDebit ? 'direction-debit' : 'direction-credit';
-      const sign = isDebit ? '+' : '-';
-      const dt = new Date(p.created_at).toLocaleString();
 
-      tr.innerHTML = `
-        <td><font color="#94A3B8">${dt}</font></td>
-        <td><span class="currency-badge badge-${p.currency.toLowerCase()}">${p.currency}</span></td>
-        <td><span style="font-size:0.75rem; color: #CBD5E0; font-family: var(--font-mono);">${p.account_type}</span></td>
-        <td class="${dirClass}"><b>${sign}${formatMoney(p.amount, p.currency)}</b></td>
-        <td><font color="#A0AEC0">${p.balance_after ? formatMoney(p.balance_after, p.currency) : '—'}</font></td>
-      `;
+      const thTime = document.createElement('th');
+      thTime.scope = 'row';
+      thTime.textContent = new Date(p.created_at).toLocaleString();
+
+      const tdCurr = document.createElement('td');
+      const currBadge = document.createElement('span');
+      const currLower = String(p.currency || '').toLowerCase();
+      currBadge.className = `currency-badge badge-${['usd', 'ghs', 'gbp'].includes(currLower) ? currLower : 'usd'}`;
+      currBadge.textContent = p.currency;
+      tdCurr.appendChild(currBadge);
+
+      const tdLeg = document.createElement('td');
+      const legSpan = document.createElement('span');
+      legSpan.className = 'account-leg-tag';
+      legSpan.textContent = `${p.direction} • ${p.account_type}`;
+      tdLeg.appendChild(legSpan);
+
+      const tdAmt = document.createElement('td');
+      tdAmt.className = isDebit ? 'direction-debit' : 'direction-credit';
+      tdAmt.textContent = `${isDebit ? '+' : '-'}${formatMoney(p.amount, p.currency)}`;
+
+      const tdBal = document.createElement('td');
+      tdBal.className = 'tabular-nums text-muted';
+      tdBal.textContent = p.balance_after !== null && p.balance_after !== undefined
+        ? formatMoney(p.balance_after, p.currency)
+        : '—';
+
+      tr.append(thTime, tdCurr, tdLeg, tdAmt, tdBal);
       elements.ledgerTableBody.appendChild(tr);
     });
   } catch (err) {
-    console.error('Ledger error:', err);
+    console.error('Ledger history error:', err);
   }
 }
 
-// Run Double-Entry Ledger Audit
+// XSS-Safe Double-Entry Audit Rendering
 async function runLedgerAudit() {
   try {
     const audit = await apiRequest('/ledger/audit');
     if (audit.is_balanced) {
       elements.auditBadge.className = 'currency-badge badge-gbp';
-      elements.auditBadge.innerHTML = '<i class="fas fa-check-circle"></i> ZERO-SUM BALANCED';
-      elements.auditMessage.innerHTML = `<b>${audit.total_journal_entries}</b> Journal Entries & <b>${audit.total_postings}</b> Postings audited with <b>0</b> imbalances.`;
+      elements.auditBadge.replaceChildren(
+        createIcon('fa-check-circle'),
+        document.createTextNode(' ZERO-SUM BALANCED')
+      );
+      elements.auditMessage.textContent =
+        `${audit.total_journal_entries} Journal Entries & ${audit.total_postings} Postings audited with 0 imbalances and 0 wallet discrepancies.`;
     } else {
       elements.auditBadge.className = 'currency-badge badge-ghs';
-      elements.auditBadge.innerHTML = '<i class="fas fa-exclamation-triangle"></i> IMBALANCE DETECTED';
+      elements.auditBadge.replaceChildren(
+        createIcon('fa-exclamation-triangle'),
+        document.createTextNode(' IMBALANCE DETECTED')
+      );
       elements.auditMessage.textContent = audit.message;
     }
 
-    let detailHtml = '<div style="display:flex; gap: 16px; flex-wrap: wrap; margin-top: 10px;">';
+    elements.auditDetails.replaceChildren();
     for (const [curr, stats] of Object.entries(audit.currency_balances || {})) {
-      detailHtml += `
-        <div style="background: rgba(0,0,0,0.3); padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
-          <b style="color:var(--accent-cyan);">${curr}:</b> Debits: ${stats.total_debits} | Credits: ${stats.total_credits} (Diff: ${stats.net_difference})
-        </div>
-      `;
+      const chip = document.createElement('div');
+      chip.className = 'audit-chip';
+
+      const strong = document.createElement('strong');
+      strong.className = 'text-cyan';
+      strong.textContent = `${curr}: `;
+
+      const text = document.createTextNode(
+        `Debits ${stats.total_debits} | Credits ${stats.total_credits} (Diff: ${stats.net_difference})`
+      );
+      chip.append(strong, text);
+      elements.auditDetails.appendChild(chip);
     }
-    detailHtml += '</div>';
-    elements.auditDetails.innerHTML = detailHtml;
   } catch (err) {
     console.error('Audit error:', err);
   }
 }
 
+// Quote Invalidation Helper whenever inputs change
+function clearActiveQuote() {
+  if (state.quoteTimerInterval) {
+    clearInterval(state.quoteTimerInterval);
+    state.quoteTimerInterval = null;
+  }
+  state.currentQuote = null;
+  elements.quotePreviewBox.classList.remove('active');
+}
+
+elements.convertSrcCurr.addEventListener('change', clearActiveQuote);
+elements.convertTgtCurr.addEventListener('change', clearActiveQuote);
+elements.convertAmount.addEventListener('input', clearActiveQuote);
+
+elements.btnSwapCurrencies.addEventListener('click', () => {
+  const prevSrc = elements.convertSrcCurr.value;
+  elements.convertSrcCurr.value = elements.convertTgtCurr.value;
+  elements.convertTgtCurr.value = prevSrc;
+  clearActiveQuote();
+});
+
 // Request Live FX Quote
 elements.btnGetQuote.addEventListener('click', async () => {
   const src = elements.convertSrcCurr.value;
   const tgt = elements.convertTgtCurr.value;
-  const amount = elements.convertAmount.value;
+  const parsedAmount = Number.parseFloat(elements.convertAmount.value);
 
-  if (!amount || parseFloat(amount) <= 0) {
-    showToast('Please enter a positive amount to convert.', 'error');
+  if (!Number.isFinite(parsedAmount) || parsedAmount < 0.01) {
+    showToast('Please enter an amount of at least 0.01 to convert.', 'error');
     return;
   }
 
@@ -321,39 +531,40 @@ elements.btnGetQuote.addEventListener('click', async () => {
 
   try {
     elements.btnGetQuote.disabled = true;
-    elements.btnGetQuote.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Locking Quote...';
+    setButtonContent(elements.btnGetQuote, 'fa-spinner fa-spin', 'Locking Quote...');
 
     const quote = await apiRequest('/transfers/quote', {
       method: 'POST',
       body: JSON.stringify({
         source_currency: src,
         target_currency: tgt,
-        amount: parseFloat(amount).toFixed(2)
-      })
+        amount: parsedAmount.toFixed(2),
+      }),
     });
 
     state.currentQuote = quote;
-    state.quoteTimeRemaining = 60;
+    const expiresMs = new Date(quote.expires_at).getTime() - Date.now();
+    const totalSeconds = Math.max(1, Math.round(expiresMs / 1000) || 60);
+    state.quoteTimeRemaining = totalSeconds;
 
-    // Show Preview Box
-    elements.quoteRateText.textContent = `1 ${src} = ${parseFloat(quote.exchange_rate).toFixed(6)} ${tgt}`;
-    elements.quoteFeeText.textContent = `${formatMoney(quote.fee_amount, src)} (0.5%)`;
-    elements.quotePayoutText.textContent = `${formatMoney(quote.target_amount, tgt)}`;
+    elements.quoteSourceText.textContent = formatMoney(quote.source_amount, src);
+    elements.quoteRateText.textContent = `1 ${src} = ${Number.parseFloat(quote.exchange_rate).toFixed(6)} ${tgt}`;
+    elements.quoteFeeText.textContent = formatMoney(quote.fee_amount, src);
+    elements.quotePayoutText.textContent = formatMoney(quote.target_amount, tgt);
+    elements.quoteSecondsLeft.textContent = String(state.quoteTimeRemaining);
     elements.quotePreviewBox.classList.add('active');
 
-    // Start Countdown Bar
     if (state.quoteTimerInterval) clearInterval(state.quoteTimerInterval);
     elements.quoteProgressBar.style.width = '100%';
 
     state.quoteTimerInterval = setInterval(() => {
       state.quoteTimeRemaining -= 1;
-      const pct = (state.quoteTimeRemaining / 60) * 100;
+      elements.quoteSecondsLeft.textContent = String(Math.max(0, state.quoteTimeRemaining));
+      const pct = Math.max(0, (state.quoteTimeRemaining / totalSeconds) * 100);
       elements.quoteProgressBar.style.width = `${pct}%`;
 
       if (state.quoteTimeRemaining <= 0) {
-        clearInterval(state.quoteTimerInterval);
-        state.currentQuote = null;
-        elements.quotePreviewBox.classList.remove('active');
+        clearActiveQuote();
         showToast('Quote expired. Please request a fresh rate.', 'info');
       }
     }, 1000);
@@ -363,7 +574,7 @@ elements.btnGetQuote.addEventListener('click', async () => {
     showToast(err.message, 'error');
   } finally {
     elements.btnGetQuote.disabled = false;
-    elements.btnGetQuote.innerHTML = '<i class="fas fa-calculator"></i> Get Live FX Quote';
+    setButtonContent(elements.btnGetQuote, 'fa-calculator', 'Get Live FX Quote');
   }
 });
 
@@ -376,7 +587,7 @@ elements.btnExecuteConvert.addEventListener('click', async () => {
 
   try {
     elements.btnExecuteConvert.disabled = true;
-    elements.btnExecuteConvert.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Executing Conversion...';
+    setButtonContent(elements.btnExecuteConvert, 'fa-spinner fa-spin', 'Executing Conversion...');
 
     const result = await apiRequest('/transfers/convert', {
       method: 'POST',
@@ -384,25 +595,30 @@ elements.btnExecuteConvert.addEventListener('click', async () => {
         source_currency: state.currentQuote.source_currency,
         target_currency: state.currentQuote.target_currency,
         amount: state.currentQuote.source_amount,
-        quote_id: state.currentQuote.quote_id
-      })
+        quote_id: state.currentQuote.quote_id,
+      }),
     });
 
-    if (state.quoteTimerInterval) clearInterval(state.quoteTimerInterval);
-    elements.quotePreviewBox.classList.remove('active');
-    state.currentQuote = null;
+    clearActiveQuote();
     elements.convertAmount.value = '';
-
     showToast(result.message, 'success');
-    await refreshWallets();
-    await refreshLedgerHistory();
-    await runLedgerAudit();
+    await refreshAllUserData();
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
     elements.btnExecuteConvert.disabled = false;
-    elements.btnExecuteConvert.innerHTML = '<i class="fas fa-check"></i> Confirm & Execute Conversion';
+    setButtonContent(elements.btnExecuteConvert, 'fa-check', 'Confirm & Execute Conversion');
   }
+});
+
+// P2P Demo Recipient Quick-Fill
+elements.btnFillDemoPeer.addEventListener('click', () => {
+  const currentEmail = state.user ? state.user.email.toLowerCase() : '';
+  const targetPeer = currentEmail === DEMO_USERS.peer.email
+    ? DEMO_USERS.sender.email
+    : DEMO_USERS.peer.email;
+  elements.p2pRecipient.value = targetPeer;
+  elements.p2pAmount.focus();
 });
 
 // P2P Transfer
@@ -410,17 +626,17 @@ elements.btnSendP2P.addEventListener('click', async () => {
   const recipient = elements.p2pRecipient.value.trim();
   const src = elements.p2pSrcCurr.value;
   const tgt = elements.p2pTgtCurr.value;
-  const amount = elements.p2pAmount.value;
+  const parsedAmount = Number.parseFloat(elements.p2pAmount.value);
   const desc = elements.p2pDesc.value.trim() || 'P2P Transfer';
 
-  if (!recipient || !amount || parseFloat(amount) <= 0) {
-    showToast('Please specify a valid recipient email and positive amount.', 'error');
+  if (!recipient || !Number.isFinite(parsedAmount) || parsedAmount < 0.01) {
+    showToast('Please specify a valid recipient email and an amount of at least 0.01.', 'error');
     return;
   }
 
   try {
     elements.btnSendP2P.disabled = true;
-    elements.btnSendP2P.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sending Transfer...';
+    setButtonContent(elements.btnSendP2P, 'fa-spinner fa-spin', 'Sending Transfer...');
 
     const res = await apiRequest('/transfers/p2p', {
       method: 'POST',
@@ -428,164 +644,350 @@ elements.btnSendP2P.addEventListener('click', async () => {
         recipient_email: recipient,
         source_currency: src,
         target_currency: tgt,
-        amount: parseFloat(amount).toFixed(2),
-        description: desc
-      })
+        amount: parsedAmount.toFixed(2),
+        description: desc,
+      }),
     });
 
     showToast(res.message, 'success');
     elements.p2pRecipient.value = '';
     elements.p2pAmount.value = '';
     elements.p2pDesc.value = '';
-
-    await refreshWallets();
-    await refreshLedgerHistory();
-    await runLedgerAudit();
+    await refreshAllUserData();
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
     elements.btnSendP2P.disabled = false;
-    elements.btnSendP2P.innerHTML = '<i class="fas fa-paper-plane"></i> Send Transfer';
+    setButtonContent(elements.btnSendP2P, 'fa-paper-plane', 'Send Instant Transfer');
   }
 });
 
-// Deposit Modal Actions
-function openDepositModal(curr = 'USD') {
-  document.getElementById('deposit-currency').value = curr;
-  elements.depositModal.classList.add('active');
-}
+// Deposit Modal Event Listeners
+document.querySelectorAll('[data-deposit-currency]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    openDepositModal(btn.getAttribute('data-deposit-currency') || 'USD');
+  });
+});
 
-function closeDepositModal() {
-  elements.depositModal.classList.remove('active');
-}
+elements.btnCancelDeposit.addEventListener('click', closeDepositModal);
 
-document.getElementById('btn-submit-deposit').addEventListener('click', async () => {
-  const curr = document.getElementById('deposit-currency').value;
-  const amount = document.getElementById('deposit-amount').value;
-  const desc = document.getElementById('deposit-desc').value || 'Bank Wire Deposit';
+elements.depositForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const curr = elements.depositCurrency.value;
+  const parsedAmount = Number.parseFloat(elements.depositAmount.value);
+  const desc = elements.depositDesc.value.trim() || 'Bank Wire Deposit';
 
-  if (!amount || parseFloat(amount) <= 0) {
-    showToast('Please enter a valid deposit amount.', 'error');
+  if (!Number.isFinite(parsedAmount) || parsedAmount < 0.01) {
+    showToast('Please enter a deposit amount of at least 0.01.', 'error');
     return;
   }
 
   try {
+    elements.btnSubmitDeposit.disabled = true;
+    setButtonContent(elements.btnSubmitDeposit, 'fa-spinner fa-spin', 'Depositing...');
+
     await apiRequest('/wallets/deposit', {
       method: 'POST',
       body: JSON.stringify({
         currency: curr,
-        amount: parseFloat(amount).toFixed(2),
-        description: desc
-      })
+        amount: parsedAmount.toFixed(2),
+        description: desc,
+      }),
     });
 
-    showToast(`Successfully deposited ${formatMoney(amount, curr)}!`, 'success');
+    showToast(`Successfully deposited ${formatMoney(parsedAmount, curr)}!`, 'success');
     closeDepositModal();
-    document.getElementById('deposit-amount').value = '';
-    await refreshWallets();
-    await refreshLedgerHistory();
-    await runLedgerAudit();
+    elements.depositAmount.value = '';
+    await refreshAllUserData();
   } catch (err) {
     showToast(err.message, 'error');
+  } finally {
+    elements.btnSubmitDeposit.disabled = false;
+    setButtonContent(elements.btnSubmitDeposit, 'fa-check', 'Complete Deposit');
   }
 });
 
-// Statement Generation
+// Authenticated PDF Blob Downloader (sends Bearer JWT properly!)
+async function downloadStatementPdf(filename, triggerButton) {
+  try {
+    if (triggerButton) triggerButton.disabled = true;
+    const response = await fetch(`${API_BASE}/statements/download/${encodeURIComponent(filename)}`, {
+      headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+    });
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => null);
+      throw new Error(extractErrorMessage(errData, 'Could not download statement PDF.'));
+    }
+
+    const blob = await response.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    showToast(`Downloaded ${filename}`, 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    if (triggerButton) triggerButton.disabled = false;
+  }
+}
+
+// Statement Generation & Polling
 elements.btnGenerateStmt.addEventListener('click', async () => {
-  const walletId = elements.stmtWalletSelect.value;
+  const walletId = Number.parseInt(elements.stmtWalletSelect.value, 10);
   const start = elements.stmtStartDate.value;
   const end = elements.stmtEndDate.value;
 
-  if (!walletId || !start || !end) {
+  if (!Number.isInteger(walletId) || !start || !end) {
     showToast('Please choose a wallet and date range.', 'error');
     return;
   }
 
+  if (start > end) {
+    showToast('Start date cannot be after end date.', 'error');
+    return;
+  }
+
+  if (state.stmtPollInterval) {
+    clearInterval(state.stmtPollInterval);
+    state.stmtPollInterval = null;
+  }
+
   try {
     elements.btnGenerateStmt.disabled = true;
-    elements.btnGenerateStmt.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Compiling Statement...';
+    setButtonContent(elements.btnGenerateStmt, 'fa-spinner fa-spin', 'Compiling Statement...');
 
     const task = await apiRequest('/statements/generate', {
       method: 'POST',
       body: JSON.stringify({
-        wallet_id: parseInt(walletId),
+        wallet_id: walletId,
         start_date: start,
-        end_date: end
-      })
+        end_date: end,
+      }),
     });
 
-    elements.stmtStatusBox.style.display = 'block';
-    elements.stmtStatusBox.innerHTML = `
-      <div style="background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 8px; padding: 14px;">
-        <p><i class="fas fa-cog fa-spin"></i> <b>Compiling PDF statement via Celery worker...</b></p>
-        <p style="font-size:0.75rem; color:var(--text-sub); margin-top:4px;">Task ID: ${task.task_id}</p>
-      </div>
-    `;
+    elements.stmtStatusBox.hidden = false;
+    const procCard = document.createElement('div');
+    procCard.className = 'stmt-card-processing';
+    const procTitle = document.createElement('p');
+    const procStrong = document.createElement('strong');
+    procStrong.textContent = ' Compiling PDF statement in background...';
+    procTitle.append(createIcon('fa-cog fa-spin'), procStrong);
+    const procSub = document.createElement('p');
+    procSub.className = 'balance-sub mt-14';
+    procSub.textContent = `Task ID: ${task.task_id}`;
+    procCard.append(procTitle, procSub);
+    elements.stmtStatusBox.replaceChildren(procCard);
 
-    // Poll for status
     let attempts = 0;
-    const pollInterval = setInterval(async () => {
+    state.stmtPollInterval = setInterval(async () => {
       attempts += 1;
       try {
-        const status = await apiRequest(`/statements/${task.task_id}/status`);
-        if (status.status === 'SUCCESS') {
-          clearInterval(pollInterval);
-          elements.stmtStatusBox.innerHTML = `
-            <div style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 14px; display:flex; justify-content:space-between; align-items:center;">
-              <div>
-                <p style="color: #34D399; font-weight:700;"><i class="fas fa-file-pdf"></i> Statement Ready!</p>
-                <p style="font-size:0.75rem; color:#A0AEC0;">File: ${status.filename} (${status.file_size_bytes} bytes)</p>
-              </div>
-              <a href="/api/v1/statements/download/${status.filename}" class="btn btn-primary btn-sm" download>
-                <i class="fas fa-download"></i> Download PDF
-              </a>
-            </div>
-          `;
+        const status = await apiRequest(`/statements/${encodeURIComponent(task.task_id)}/status`);
+        if (status.status === 'SUCCESS' && status.filename) {
+          clearInterval(state.stmtPollInterval);
+          state.stmtPollInterval = null;
+
+          const readyCard = document.createElement('div');
+          readyCard.className = 'stmt-card-ready';
+
+          const infoDiv = document.createElement('div');
+          const readyTitle = document.createElement('p');
+          readyTitle.className = 'text-emerald';
+          readyTitle.style.fontWeight = '700';
+          readyTitle.append(createIcon('fa-file-pdf'), document.createTextNode(' Statement Ready!'));
+
+          const readyMeta = document.createElement('p');
+          readyMeta.className = 'balance-sub';
+          readyMeta.textContent = `${status.filename} (${Number(status.file_size_bytes || 0).toLocaleString()} bytes)`;
+          infoDiv.append(readyTitle, readyMeta);
+
+          const dlBtn = document.createElement('button');
+          dlBtn.type = 'button';
+          dlBtn.className = 'btn btn-primary btn-sm';
+          setButtonContent(dlBtn, 'fa-download', 'Download PDF');
+          dlBtn.addEventListener('click', () => downloadStatementPdf(status.filename, dlBtn));
+
+          readyCard.append(infoDiv, dlBtn);
+          elements.stmtStatusBox.replaceChildren(readyCard);
+
           showToast('Statement PDF compiled successfully!', 'success');
           elements.btnGenerateStmt.disabled = false;
-          elements.btnGenerateStmt.innerHTML = '<i class="fas fa-file-pdf"></i> Generate Monthly Statement';
+          setButtonContent(elements.btnGenerateStmt, 'fa-file-pdf', 'Generate Monthly Statement');
         } else if (status.status === 'FAILED') {
-          clearInterval(pollInterval);
-          elements.stmtStatusBox.innerHTML = `<p style="color:var(--accent-rose);">Failed: ${status.error}</p>`;
+          clearInterval(state.stmtPollInterval);
+          state.stmtPollInterval = null;
+
+          const errCard = document.createElement('div');
+          errCard.className = 'stmt-card-error';
+          errCard.textContent = `Generation failed: ${status.error || 'Unknown error'}`;
+          elements.stmtStatusBox.replaceChildren(errCard);
+
           elements.btnGenerateStmt.disabled = false;
-          elements.btnGenerateStmt.innerHTML = '<i class="fas fa-file-pdf"></i> Generate Monthly Statement';
+          setButtonContent(elements.btnGenerateStmt, 'fa-file-pdf', 'Generate Monthly Statement');
+        } else if (attempts >= 20) {
+          clearInterval(state.stmtPollInterval);
+          state.stmtPollInterval = null;
+          elements.btnGenerateStmt.disabled = false;
+          setButtonContent(elements.btnGenerateStmt, 'fa-file-pdf', 'Generate Monthly Statement');
+          showToast('Statement compilation is taking longer than expected.', 'info');
         }
-      } catch (e) {
-        if (attempts > 15) {
-          clearInterval(pollInterval);
+      } catch (pollErr) {
+        if (attempts >= 20) {
+          clearInterval(state.stmtPollInterval);
+          state.stmtPollInterval = null;
           elements.btnGenerateStmt.disabled = false;
-          elements.btnGenerateStmt.innerHTML = '<i class="fas fa-file-pdf"></i> Generate Monthly Statement';
+          setButtonContent(elements.btnGenerateStmt, 'fa-file-pdf', 'Generate Monthly Statement');
+          showToast(pollErr.message, 'error');
         }
       }
-    }, 1500);
-
+    }, 1000);
   } catch (err) {
     showToast(err.message, 'error');
     elements.btnGenerateStmt.disabled = false;
-    elements.btnGenerateStmt.innerHTML = '<i class="fas fa-file-pdf"></i> Generate Monthly Statement';
+    setButtonContent(elements.btnGenerateStmt, 'fa-file-pdf', 'Generate Monthly Statement');
   }
 });
 
-// Initialize Date Pickers default (last 30 days)
-function initDates() {
-  const today = new Date();
-  const prior = new Date();
-  prior.setDate(today.getDate() - 30);
+// Authentication Modal Actions
+document.getElementById('btn-open-auth').addEventListener('click', showAuthModal);
+document.getElementById('btn-header-account').addEventListener('click', showAuthModal);
+elements.tabLogin.addEventListener('click', () => setAuthTab('login'));
+elements.tabRegister.addEventListener('click', () => setAuthTab('register'));
 
-  elements.stmtStartDate.value = prior.toISOString().split('T')[0];
-  elements.stmtEndDate.value = today.toISOString().split('T')[0];
+document.getElementById('btn-demo-kofi').addEventListener('click', async () => {
+  try {
+    await ensureDemoAccountExists(DEMO_USERS.sender);
+    await signInWithCredentials(DEMO_USERS.sender.email, DEMO_USERS.sender.password);
+    clearActiveQuote();
+    elements.stmtStatusBox.hidden = true;
+    closeAuthModal();
+    showToast(`Switched to ${DEMO_USERS.sender.full_name}`, 'success');
+    await refreshAllUserData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+});
+
+document.getElementById('btn-demo-ama').addEventListener('click', async () => {
+  try {
+    await ensureDemoAccountExists(DEMO_USERS.peer);
+    await signInWithCredentials(DEMO_USERS.peer.email, DEMO_USERS.peer.password);
+    clearActiveQuote();
+    elements.stmtStatusBox.hidden = true;
+    closeAuthModal();
+    showToast(`Switched to ${DEMO_USERS.peer.full_name}`, 'success');
+    await refreshAllUserData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+});
+
+elements.btnSignOut.addEventListener('click', () => {
+  state.token = null;
+  state.user = null;
+  localStorage.removeItem('fintech_token');
+  clearActiveQuote();
+  updateUserUI();
+  showToast('Signed out of current session.', 'info');
+});
+
+elements.authForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = elements.authEmail.value.trim();
+  const password = elements.authPassword.value;
+  const fullName = elements.authFullName.value.trim();
+
+  if (!email || !password) {
+    showToast('Please enter both email and password.', 'error');
+    return;
+  }
+
+  try {
+    elements.btnAuthSubmit.disabled = true;
+    if (state.authMode === 'register') {
+      if (fullName.length < 2) {
+        showToast('Please enter your full name (at least 2 characters).', 'error');
+        return;
+      }
+      const regRes = await fetch(`${API_BASE}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, full_name: fullName }),
+      });
+      const regData = await regRes.json();
+      if (!regRes.ok) {
+        throw new Error(extractErrorMessage(regData, 'Registration failed'));
+      }
+    }
+
+    await signInWithCredentials(email, password);
+    elements.authPassword.value = '';
+    clearActiveQuote();
+    elements.stmtStatusBox.hidden = true;
+    closeAuthModal();
+    showToast(`Welcome, ${state.user.full_name}!`, 'success');
+    await refreshAllUserData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    elements.btnAuthSubmit.disabled = false;
+  }
+});
+
+// Mobile Navigation Drawer & Active Nav Item Management
+function toggleMobileSidebar(forceOpen) {
+  const shouldOpen = typeof forceOpen === 'boolean'
+    ? forceOpen
+    : !elements.sidebar.classList.contains('open');
+  elements.sidebar.classList.toggle('open', shouldOpen);
+  elements.sidebarBackdrop.hidden = !shouldOpen;
+  elements.mobileMenuBtn.setAttribute('aria-expanded', String(shouldOpen));
 }
 
-// Initial App Boot
-async function initApp() {
-  initDates();
-  await ensureAuthenticated();
-  await refreshLiveRates();
-  await refreshWallets();
-  await refreshLedgerHistory();
-  await runLedgerAudit();
+elements.mobileMenuBtn.addEventListener('click', () => toggleMobileSidebar());
+elements.sidebarBackdrop.addEventListener('click', () => toggleMobileSidebar(false));
 
-  // Auto refresh rates every 30 seconds
+document.querySelectorAll('.nav-links .nav-item[href^="#"]').forEach((link) => {
+  link.addEventListener('click', () => {
+    document.querySelectorAll('.nav-links .nav-item').forEach((item) => item.classList.remove('active'));
+    link.classList.add('active');
+    toggleMobileSidebar(false);
+  });
+});
+
+// Date Picker Initialization (covers UTC today regardless of local timezone offset)
+function formatDateInput(dateObj) {
+  const yyyy = dateObj.getUTCFullYear();
+  const mm = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dateObj.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function initDates() {
+  const now = new Date();
+  const start = new Date(now);
+  start.setUTCDate(now.getUTCDate() - 30);
+
+  elements.stmtStartDate.value = formatDateInput(start);
+  elements.stmtEndDate.value = formatDateInput(now);
+}
+
+// Application Boot
+async function initApp() {
+  initDialogLightDismissFallbacks();
+  initDates();
+  await Promise.all([
+    ensureAuthenticated(),
+    refreshLiveRates(),
+  ]);
+  await refreshAllUserData();
+
   setInterval(refreshLiveRates, 30000);
 }
 

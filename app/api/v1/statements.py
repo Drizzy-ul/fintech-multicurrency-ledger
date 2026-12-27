@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 import logging
 from datetime import datetime, timezone
@@ -18,23 +19,45 @@ from app.schemas.statement import (
 from app.tasks.celery_app import (
     generate_pdf_statement_task,
     run_statement_task_sync_or_async,
+    record_task_status,
     TASK_STATUS_STORE,
     celery_app
 )
-from app.services.pdf_service import PDFStatementService
 from app.api.deps import get_current_user
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/statements", tags=["PDF Statements"])
 
+STATEMENT_FILENAME_RE = re.compile(r"^statement_(\d+)_[A-Z]{3}_\d{8}_\d{8}\.pdf$")
 
-def is_celery_broker_available() -> bool:
-    """Quick non-blocking probe to verify if the Celery Redis broker is reachable."""
+
+def is_celery_worker_ready() -> bool:
+    """
+    Verifies both that the Redis broker is reachable AND at least one Celery worker is online,
+    preventing tasks from sitting orphaned in Redis when only Redis cache is running.
+    """
+    client = None
     try:
-        r = redis.Redis.from_url(settings.CELERY_BROKER_URL, socket_timeout=0.1, socket_connect_timeout=0.1)
-        r.ping()
-        return True
+        client = redis.Redis.from_url(
+            settings.CELERY_BROKER_URL,
+            socket_timeout=0.15,
+            socket_connect_timeout=0.15
+        )
+        client.ping()
+    except Exception:
+        return False
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    try:
+        inspector = celery_app.control.inspect(timeout=0.25)
+        active_ping = inspector.ping()
+        return bool(active_ping)
     except Exception:
         return False
 
@@ -50,7 +73,6 @@ def generate_statement(
     Enqueues an asynchronous background job (via Celery or FastAPI BackgroundTasks)
     to compile monthly transactions into a clean, downloadable PDF statement using ReportLab.
     """
-    # Verify wallet ownership
     wallet = db.query(Wallet).filter(
         Wallet.id == payload.wallet_id,
         Wallet.user_id == current_user.id
@@ -69,19 +91,24 @@ def generate_statement(
         )
 
     task_id = f"stmt_{uuid.uuid4().hex[:16]}"
-    
-    # Store initial state immediately
-    TASK_STATUS_STORE[task_id] = {
+
+    record_task_status(task_id, {
         "status": "QUEUED",
         "task_id": task_id,
         "wallet_id": payload.wallet_id,
+        "user_id": current_user.id,
         "created_at": datetime.now(timezone.utc).isoformat()
-    }
+    })
 
-    if is_celery_broker_available():
+    if is_celery_worker_ready():
         try:
             celery_task = generate_pdf_statement_task.apply_async(
-                args=[payload.wallet_id, payload.start_date.isoformat(), payload.end_date.isoformat()],
+                args=[
+                    payload.wallet_id,
+                    payload.start_date.isoformat(),
+                    payload.end_date.isoformat(),
+                    current_user.id,
+                ],
                 task_id=task_id
             )
             task_id = celery_task.id
@@ -93,7 +120,8 @@ def generate_statement(
                 payload.wallet_id,
                 payload.start_date,
                 payload.end_date,
-                task_id
+                task_id,
+                current_user.id,
             )
             status_msg = "Enqueued with async background worker"
     else:
@@ -102,7 +130,8 @@ def generate_statement(
             payload.wallet_id,
             payload.start_date,
             payload.end_date,
-            task_id
+            task_id,
+            current_user.id,
         )
         status_msg = "Enqueued with async background worker"
 
@@ -122,10 +151,16 @@ def check_statement_status(
 ):
     """
     Checks the status of an asynchronous PDF statement generation job.
+    Enforces ownership so users cannot inspect another user's statement task.
     """
-    # 1. Check in-memory store
     if task_id in TASK_STATUS_STORE:
         info = TASK_STATUS_STORE[task_id]
+        owner_id = info.get("user_id")
+        if owner_id is not None and owner_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to access this statement task."
+            )
         return {
             "task_id": task_id,
             "status": info.get("status", "PROCESSING"),
@@ -136,13 +171,34 @@ def check_statement_status(
             "error": info.get("error")
         }
 
-    # 2. Check Celery Result Backend ONLY if broker is active
-    if is_celery_broker_available():
+    # Check Celery Result Backend if broker is reachable
+    client = None
+    broker_up = False
+    try:
+        client = redis.Redis.from_url(settings.CELERY_BROKER_URL, socket_timeout=0.15, socket_connect_timeout=0.15)
+        client.ping()
+        broker_up = True
+    except Exception:
+        broker_up = False
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    if broker_up:
         try:
             res = celery_app.AsyncResult(task_id)
             if res.ready():
                 if res.successful():
-                    data = res.result
+                    data = res.result or {}
+                    owner_id = data.get("user_id")
+                    if owner_id is not None and owner_id != current_user.id:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Not authorized to access this statement task."
+                        )
                     return {
                         "task_id": task_id,
                         "status": "SUCCESS",
@@ -150,20 +206,20 @@ def check_statement_status(
                         "file_size_bytes": data.get("file_size_bytes"),
                         "download_url": data.get("download_url")
                     }
-                else:
-                    return {
-                        "task_id": task_id,
-                        "status": "FAILED",
-                        "error": str(res.result)
-                    }
+                return {
+                    "task_id": task_id,
+                    "status": "FAILED",
+                    "error": str(res.result)
+                }
+        except HTTPException:
+            raise
         except Exception:
             pass
 
-    return {
-        "task_id": task_id,
-        "status": "PENDING",
-        "download_url": None
-    }
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Statement task '{task_id}' not found."
+    )
 
 
 @router.get("/download/{filename}")
@@ -172,12 +228,26 @@ def download_statement_pdf(
     current_user: User = Depends(get_current_user)
 ):
     """
-    Downloads the compiled PDF statement.
+    Downloads a compiled PDF statement after strictly verifying filename format and account ownership.
     """
     safe_filename = os.path.basename(filename)
-    filepath = os.path.join(settings.STORAGE_DIR, safe_filename)
+    match = STATEMENT_FILENAME_RE.match(safe_filename)
+    if not match:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid statement filename."
+        )
 
-    if not os.path.exists(filepath):
+    file_owner_id = int(match.group(1))
+    if file_owner_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to download another user's statement."
+        )
+
+    storage_root = os.path.abspath(settings.STORAGE_DIR)
+    filepath = os.path.abspath(os.path.join(storage_root, safe_filename))
+    if not filepath.startswith(storage_root + os.sep) or not os.path.exists(filepath):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Statement PDF file not found or expired."

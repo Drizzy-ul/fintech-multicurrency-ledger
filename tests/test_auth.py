@@ -1,4 +1,3 @@
-import pytest
 from fastapi.testclient import TestClient
 
 
@@ -13,6 +12,7 @@ def test_user_registration_auto_provisions_wallets(client: TestClient):
     data = response.json()
     assert data["email"] == "kofi.addo@example.com"
     assert data["full_name"] == "Kofi Addo"
+    assert response.headers.get("Cache-Control") == "no-store"
 
     # Login
     login_res = client.post("/api/v1/auth/login", json={
@@ -28,9 +28,7 @@ def test_user_registration_auto_provisions_wallets(client: TestClient):
     assert wallets_res.status_code == 200
     wallets_data = wallets_res.json()
     currencies = {w["currency"] for w in wallets_data["wallets"]}
-    assert "USD" in currencies
-    assert "GHS" in currencies
-    assert "GBP" in currencies
+    assert currencies == {"USD", "GHS", "GBP"}
 
 
 def test_duplicate_registration_rejected(client: TestClient):
@@ -47,9 +45,37 @@ def test_duplicate_registration_rejected(client: TestClient):
     assert "already exists" in res2.json()["detail"]
 
 
-def test_invalid_login(client: TestClient):
+def test_invalid_login_and_inactive_user_blocked(client: TestClient, db_session, test_user):
     res = client.post("/api/v1/auth/login", json={
         "email": "nonexistent@example.com",
         "password": "WrongPassword!"
     })
     assert res.status_code == 401
+
+    # Deactivate user and confirm login is rejected with 403
+    test_user.is_active = False
+    db_session.commit()
+    inactive_res = client.post("/api/v1/auth/login", json={
+        "email": test_user.email,
+        "password": "FintechPass123!"
+    })
+    assert inactive_res.status_code == 403
+
+
+def test_oversized_bcrypt_password_rejected(client: TestClient):
+    res = client.post("/api/v1/auth/register", json={
+        "email": "longpass@example.com",
+        "password": "A" * 80,
+        "full_name": "Long Password"
+    })
+    assert res.status_code == 422
+
+
+def test_dashboard_html_and_security_headers(client: TestClient):
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "<dialog id=\"deposit-modal\"" in res.text
+    assert "<dialog id=\"auth-modal\"" in res.text
+    assert res.headers.get("X-Content-Type-Options") == "nosniff"
+    assert res.headers.get("X-Frame-Options") == "DENY"
+    assert "X-XSS-Protection" not in res.headers

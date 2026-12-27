@@ -4,22 +4,21 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Antigravity FinTech | Multi-Currency Double-Entry Ledger</title>
-  <!-- Google Fonts: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-  <!-- FontAwesome Icons -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  <!-- Custom Stylesheet -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
 
+  <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
   <div class="app-container">
     <!-- Sidebar Navigation -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar" aria-label="Primary Navigation">
       <div class="brand">
-        <div class="brand-icon">
+        <div class="brand-icon" aria-hidden="true">
           <i class="fas fa-coins"></i>
         </div>
         <div class="brand-text">
@@ -28,332 +27,359 @@
         </div>
       </div>
 
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="Dashboard Sections">
         <a href="#overview" class="nav-item active">
-          <i class="fas fa-wallet"></i> Wallets & Overview
+          <i class="fas fa-wallet" aria-hidden="true"></i> Wallets &amp; Overview
         </a>
         <a href="#exchange" class="nav-item">
-          <i class="fas fa-arrow-right-arrow-left"></i> FX Currency Convert
+          <i class="fas fa-arrow-right-arrow-left" aria-hidden="true"></i> FX Currency Convert
         </a>
         <a href="#transfers" class="nav-item">
-          <i class="fas fa-paper-plane"></i> P2P Remittance
+          <i class="fas fa-paper-plane" aria-hidden="true"></i> P2P Remittance
         </a>
         <a href="#ledger-audit" class="nav-item">
-          <i class="fas fa-scale-balanced"></i> Double-Entry Audit
+          <i class="fas fa-scale-balanced" aria-hidden="true"></i> Double-Entry Audit
         </a>
         <a href="#statements" class="nav-item">
-          <i class="fas fa-file-pdf"></i> PDF Statements
+          <i class="fas fa-file-pdf" aria-hidden="true"></i> PDF Statements
         </a>
-        <a href="/docs" target="_blank" class="nav-item">
-          <i class="fas fa-code"></i> OpenAPI / Swagger
+        <a href="/docs" target="_blank" rel="noopener noreferrer" class="nav-item">
+          <i class="fas fa-code" aria-hidden="true"></i> OpenAPI / Swagger
         </a>
       </nav>
 
       <div class="user-profile-widget">
         <div class="user-info">
-          <div class="user-avatar" id="user-avatar">K</div>
+          <div class="user-avatar" id="user-avatar" aria-hidden="true">K</div>
           <div class="user-details">
-            <h4 id="user-name">Kofi Mensah</h4>
-            <p id="user-email">demo.developer@antigravity.io</p>
+            <h4 id="user-name">Signing in...</h4>
+            <p id="user-email">Connecting session</p>
           </div>
         </div>
+        <button type="button" class="btn-icon" id="btn-open-auth" title="Switch Account or Sign Out" aria-label="Switch Account or Sign Out">
+          <i class="fas fa-user-gear" aria-hidden="true"></i>
+        </button>
       </div>
     </aside>
 
     <!-- Main Content Area -->
     <main class="main-content">
-      
+
       <!-- Top Header -->
       <header class="top-header">
-        <div class="header-title">
-          <h1>Multi-Currency Financial Dashboard</h1>
-          <p>Real-time FX conversion with strict double-entry balance guarantees</p>
+        <div class="header-left">
+          <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="sidebar">
+            <i class="fas fa-bars" aria-hidden="true"></i>
+          </button>
+          <div class="header-title">
+            <h1>Multi-Currency Financial Dashboard</h1>
+            <p>Real-time FX conversion with strict double-entry balance guarantees</p>
+          </div>
         </div>
         <div class="header-actions">
-          <button class="btn btn-primary" onclick="openDepositModal('USD')">
-            <i class="fas fa-plus"></i> Fund Wallet
+          <button type="button" class="btn btn-primary" data-deposit-currency="USD">
+            <i class="fas fa-plus" aria-hidden="true"></i> Fund Wallet
           </button>
-          <a href="/docs" target="_blank" class="btn btn-outline">
-            <i class="fas fa-terminal"></i> API Docs
+          <button type="button" class="btn btn-outline" id="btn-header-account">
+            <i class="fas fa-right-left" aria-hidden="true"></i> Switch User
+          </button>
+          <a href="/docs" target="_blank" rel="noopener noreferrer" class="btn btn-outline">
+            <i class="fas fa-terminal" aria-hidden="true"></i> API Docs
           </a>
         </div>
       </header>
 
       <!-- Live Exchange Rate Ticker Bar -->
-      <section class="ticker-bar">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span class="live-pulse"></span>
-          <span style="font-size:0.75rem; text-transform:uppercase; font-weight:700; letter-spacing:0.05em; color:var(--text-sub);">Live FX Rates:</span>
+      <section class="ticker-bar" aria-label="Live Foreign Exchange Rates">
+        <div class="ticker-status">
+          <span class="live-pulse" aria-hidden="true"></span>
+          <span class="ticker-heading">Live FX Rates:</span>
         </div>
         <div class="ticker-item">
           <span class="ticker-label">USD / GHS:</span>
-          <span class="ticker-value" id="ticker-usd-ghs">1 USD = 11.12 GHS</span>
+          <span class="ticker-value tabular-nums" id="ticker-usd-ghs">Loading...</span>
         </div>
         <div class="ticker-item">
           <span class="ticker-label">USD / GBP:</span>
-          <span class="ticker-value" id="ticker-usd-gbp">1 USD = 0.73 GBP</span>
+          <span class="ticker-value tabular-nums" id="ticker-usd-gbp">Loading...</span>
         </div>
         <div class="ticker-item">
           <span class="ticker-label">GBP / GHS:</span>
-          <span class="ticker-value" id="ticker-gbp-ghs">1 GBP = 15.15 GHS</span>
+          <span class="ticker-value tabular-nums" id="ticker-gbp-ghs">Loading...</span>
         </div>
       </section>
 
       <!-- Multi-Currency Wallet Balances Cards -->
-      <section class="cards-grid" id="overview">
-        
+      <section class="cards-grid" id="overview" aria-label="Multi-Currency Wallets">
+
         <!-- USD Wallet -->
-        <div class="card">
+        <article class="card">
           <div class="card-header">
             <span class="card-title">US Dollar Wallet</span>
             <span class="currency-badge badge-usd">USD ($)</span>
           </div>
-          <div class="balance-amount" id="usd-balance">$0.00</div>
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div class="balance-amount tabular-nums" id="usd-balance">$0.00</div>
+          <div class="card-footer-row">
             <span class="balance-sub">Primary Reserve Account</span>
-            <button class="btn btn-outline btn-sm" onclick="openDepositModal('USD')">+ Deposit</button>
+            <button type="button" class="btn btn-outline btn-sm" data-deposit-currency="USD">+ Deposit</button>
           </div>
-        </div>
+        </article>
 
         <!-- GHS Wallet -->
-        <div class="card">
+        <article class="card">
           <div class="card-header">
             <span class="card-title">Ghanaian Cedi Wallet</span>
-            <span class="currency-badge badge-ghs">GHS (GH₵)</span>
+            <span class="currency-badge badge-ghs">GHS (GH&#8373;)</span>
           </div>
-          <div class="balance-amount" id="ghs-balance">GH₵ 0.00</div>
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div class="balance-amount tabular-nums" id="ghs-balance">GH&#8373; 0.00</div>
+          <div class="card-footer-row">
             <span class="balance-sub">West Africa Hub</span>
-            <button class="btn btn-outline btn-sm" onclick="openDepositModal('GHS')">+ Deposit</button>
+            <button type="button" class="btn btn-outline btn-sm" data-deposit-currency="GHS">+ Deposit</button>
           </div>
-        </div>
+        </article>
 
         <!-- GBP Wallet -->
-        <div class="card">
+        <article class="card">
           <div class="card-header">
             <span class="card-title">British Pound Wallet</span>
-            <span class="currency-badge badge-gbp">GBP (£)</span>
+            <span class="currency-badge badge-gbp">GBP (&pound;)</span>
           </div>
-          <div class="balance-amount" id="gbp-balance">£0.00</div>
-          <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div class="balance-amount tabular-nums" id="gbp-balance">&pound;0.00</div>
+          <div class="card-footer-row">
             <span class="balance-sub">UK Sterling Account</span>
-            <button class="btn btn-outline btn-sm" onclick="openDepositModal('GBP')">+ Deposit</button>
+            <button type="button" class="btn btn-outline btn-sm" data-deposit-currency="GBP">+ Deposit</button>
           </div>
-        </div>
+        </article>
 
         <!-- Total Portfolio Balance -->
-        <div class="card" style="border: 1px solid rgba(59, 130, 246, 0.4); background: linear-gradient(135deg, rgba(17, 24, 39, 0.9), rgba(30, 58, 138, 0.25));">
+        <article class="card card-net-worth">
           <div class="card-header">
-            <span class="card-title" style="color:var(--accent-cyan);">Total Net Worth</span>
+            <span class="card-title text-cyan">Total Net Worth</span>
             <span class="currency-badge badge-usd">USD EQUIVALENT</span>
           </div>
-          <div class="balance-amount" id="total-usd-estimate" style="color:#60A5FA;">$0.00</div>
+          <div class="balance-amount tabular-nums text-blue-light" id="total-usd-estimate">$0.00</div>
           <span class="balance-sub">Consolidated Real-Time Value</span>
-        </div>
+        </article>
 
       </section>
 
       <!-- Dashboard Interactive Grid -->
       <div class="dashboard-grid">
-        
+
         <!-- Left Column: FX Exchange Station & Ledger History -->
-        <div style="display:flex; flex-direction:column; gap: 24px;">
-          
+        <div class="column-stack">
+
           <!-- Live FX Conversion Station -->
-          <div class="panel" id="exchange">
+          <section class="panel" id="exchange" aria-labelledby="exchange-title">
             <div class="panel-header">
-              <h3><i class="fas fa-arrow-right-arrow-left" style="color:var(--primary);"></i> Live Currency Exchange</h3>
-              <span class="currency-badge badge-usd">Redis Cached FX</span>
+              <h2 id="exchange-title"><i class="fas fa-arrow-right-arrow-left icon-primary" aria-hidden="true"></i> Live Currency Exchange</h2>
+              <span class="currency-badge badge-usd">60s Rate Lock</span>
             </div>
 
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px;">
+            <div class="currency-pair-row">
               <div class="form-group">
-                <label>From Currency</label>
+                <label for="convert-source-currency">From Currency</label>
                 <select id="convert-source-currency" class="form-control select-control">
                   <option value="USD" selected>USD - US Dollar ($)</option>
-                  <option value="GHS">GHS - Ghanaian Cedi (GH₵)</option>
-                  <option value="GBP">GBP - British Pound (£)</option>
+                  <option value="GHS">GHS - Ghanaian Cedi (GH&#8373;)</option>
+                  <option value="GBP">GBP - British Pound (&pound;)</option>
                 </select>
               </div>
 
+              <button type="button" class="btn btn-outline btn-swap" id="btn-swap-currencies" title="Swap From and To currencies" aria-label="Swap source and target currencies">
+                <i class="fas fa-right-left" aria-hidden="true"></i>
+              </button>
+
               <div class="form-group">
-                <label>To Currency</label>
+                <label for="convert-target-currency">To Currency</label>
                 <select id="convert-target-currency" class="form-control select-control">
-                  <option value="GHS" selected>GHS - Ghanaian Cedi (GH₵)</option>
+                  <option value="GHS" selected>GHS - Ghanaian Cedi (GH&#8373;)</option>
                   <option value="USD">USD - US Dollar ($)</option>
-                  <option value="GBP">GBP - British Pound (£)</option>
+                  <option value="GBP">GBP - British Pound (&pound;)</option>
                 </select>
               </div>
             </div>
 
             <div class="form-group">
-              <label>Amount to Convert</label>
-              <div style="display:flex; gap:12px;">
-                <input type="number" id="convert-amount" class="form-control" placeholder="100.00" step="0.01" min="1">
-                <button id="btn-get-quote" class="btn btn-primary" style="white-space:nowrap;">
-                  <i class="fas fa-calculator"></i> Get Live FX Quote
+              <label for="convert-amount">Amount to Convert</label>
+              <div class="inline-action-row">
+                <input type="number" id="convert-amount" class="form-control tabular-nums" placeholder="100.00" step="0.01" min="0.01">
+                <button type="button" id="btn-get-quote" class="btn btn-primary nowrap">
+                  <i class="fas fa-calculator" aria-hidden="true"></i> Get Live FX Quote
                 </button>
               </div>
             </div>
 
             <!-- Quote Preview Card -->
-            <div id="quote-preview-box" class="quote-box">
+            <div id="quote-preview-box" class="quote-box" role="region" aria-live="polite" aria-label="Locked FX Quote Preview">
               <div class="quote-row">
-                <span style="color:var(--text-muted);">Exchange Rate:</span>
-                <b id="quote-rate-text" style="color:var(--accent-cyan); font-family:var(--font-mono);">—</b>
+                <span class="text-muted">Locked Amount:</span>
+                <strong id="quote-source-text" class="tabular-nums">—</strong>
               </div>
               <div class="quote-row">
-                <span style="color:var(--text-muted);">Platform Fee:</span>
-                <span id="quote-fee-text">—</span>
+                <span class="text-muted">Exchange Rate:</span>
+                <strong id="quote-rate-text" class="text-cyan font-mono tabular-nums">—</strong>
               </div>
-              <div class="quote-row" style="font-size:1.1rem; border-top:1px solid rgba(255,255,255,0.08); padding-top:8px; margin-top:8px;">
+              <div class="quote-row">
+                <span class="text-muted">Platform Fee (0.5%):</span>
+                <span id="quote-fee-text" class="tabular-nums">—</span>
+              </div>
+              <div class="quote-row quote-payout-row">
                 <span>You Will Receive:</span>
-                <b id="quote-payout-text" style="color:var(--accent-emerald); font-family:var(--font-mono);">—</b>
+                <strong id="quote-payout-text" class="text-emerald font-mono tabular-nums">—</strong>
               </div>
-              
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;">
-                <span style="font-size:0.75rem; color:var(--accent-amber);"><i class="fas fa-clock"></i> Guaranteed rate expires in 60s:</span>
-              </div>
-              <div class="quote-countdown-bar" id="quote-progress-bar"></div>
 
-              <button id="btn-execute-convert" class="btn btn-success" style="width:100%; margin-top:14px;">
-                <i class="fas fa-check"></i> Confirm & Execute Conversion
+              <div class="quote-timer-header">
+                <span class="quote-timer-label">
+                  <i class="fas fa-clock" aria-hidden="true"></i>
+                  Guaranteed rate expires in <span id="quote-seconds-left" class="tabular-nums">60</span>s
+                </span>
+              </div>
+              <div class="quote-countdown-track">
+                <div class="quote-countdown-bar" id="quote-progress-bar"></div>
+              </div>
+
+              <button type="button" id="btn-execute-convert" class="btn btn-success btn-block mt-14">
+                <i class="fas fa-check" aria-hidden="true"></i> Confirm &amp; Execute Conversion
               </button>
             </div>
-          </div>
+          </section>
 
           <!-- Double-Entry Transaction Ledger Table -->
-          <div class="panel">
+          <section class="panel" aria-labelledby="ledger-stream-title">
             <div class="panel-header">
-              <h3><i class="fas fa-list-check" style="color:var(--accent-cyan);"></i> Double-Entry Ledger Stream</h3>
+              <h2 id="ledger-stream-title"><i class="fas fa-list-check text-cyan" aria-hidden="true"></i> Double-Entry Ledger Stream</h2>
               <span class="currency-badge badge-usd">Real-time Postings</span>
             </div>
 
-            <div class="table-responsive">
+            <div tabindex="0" role="region" aria-labelledby="ledger-stream-title" class="table-wrapper">
               <table class="ledger-table">
                 <thead>
                   <tr>
-                    <th>Timestamp</th>
-                    <th>Currency</th>
-                    <th>Account Leg</th>
-                    <th>Amount</th>
-                    <th>Balance Snapshot</th>
+                    <th scope="col">Timestamp</th>
+                    <th scope="col">Currency</th>
+                    <th scope="col">Account Leg</th>
+                    <th scope="col">Amount</th>
+                    <th scope="col">Balance Snapshot</th>
                   </tr>
                 </thead>
                 <tbody id="ledger-table-body">
                   <tr>
-                    <td colspan="5" style="text-align:center; padding: 24px; color: var(--text-sub);">
-                      <i class="fas fa-spinner fa-spin"></i> Loading ledger records...
+                    <td colspan="5" class="table-empty-cell">
+                      <i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading ledger records...
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
 
         </div>
 
-        <!-- Right Column: P2P Remittance, Double-Entry Audit & PDF Statements -->
-        <div style="display:flex; flex-direction:column; gap: 24px;">
-          
+        <!-- Right Column: Audit, P2P Remittance & PDF Statements -->
+        <div class="column-stack">
+
           <!-- Double-Entry Mathematical Audit Widget -->
-          <div class="panel" id="ledger-audit">
+          <section class="panel" id="ledger-audit" aria-labelledby="audit-title">
             <div class="panel-header">
-              <h3><i class="fas fa-scale-balanced" style="color:var(--accent-emerald);"></i> Ledger Balance Security</h3>
+              <h2 id="audit-title"><i class="fas fa-scale-balanced text-emerald" aria-hidden="true"></i> Ledger Balance Security</h2>
               <span class="currency-badge badge-gbp" id="audit-status-badge">
-                <i class="fas fa-check-circle"></i> VERIFIED BALANCED
+                <i class="fas fa-check-circle" aria-hidden="true"></i> VERIFIED BALANCED
               </span>
             </div>
 
-            <p style="font-size:0.85rem; color:var(--text-muted);" id="audit-message">
+            <p class="panel-description" id="audit-message">
               Checking mathematical zero-sum invariants across all wallets and system float accounts...
             </p>
 
-            <div id="audit-details"></div>
-          </div>
+            <div id="audit-details" class="audit-chips"></div>
+          </section>
 
           <!-- P2P International Remittance -->
-          <div class="panel" id="transfers">
+          <section class="panel" id="transfers" aria-labelledby="p2p-title">
             <div class="panel-header">
-              <h3><i class="fas fa-paper-plane" style="color:var(--accent-cyan);"></i> P2P Remittance</h3>
-              <span class="currency-badge badge-usd">Multi-Currency</span>
+              <h2 id="p2p-title"><i class="fas fa-paper-plane text-cyan" aria-hidden="true"></i> P2P Remittance</h2>
+              <span class="currency-badge badge-usd">Cross-Currency</span>
             </div>
 
             <div class="form-group">
-              <label>Recipient User Email</label>
-              <input type="email" id="p2p-recipient" class="form-control" placeholder="jane.smith@example.com">
+              <div class="label-with-helper">
+                <label for="p2p-recipient">Recipient User Email</label>
+                <button type="button" class="link-chip" id="btn-fill-demo-peer">Use demo peer</button>
+              </div>
+              <input type="email" id="p2p-recipient" class="form-control" placeholder="ama.boateng@antigravity.io" autocomplete="email">
             </div>
 
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+            <div class="two-col-row">
               <div class="form-group">
-                <label>Send Currency</label>
+                <label for="p2p-src-curr">Send Currency</label>
                 <select id="p2p-src-curr" class="form-control select-control">
                   <option value="USD" selected>USD ($)</option>
-                  <option value="GBP">GBP (£)</option>
-                  <option value="GHS">GHS (GH₵)</option>
+                  <option value="GBP">GBP (&pound;)</option>
+                  <option value="GHS">GHS (GH&#8373;)</option>
                 </select>
               </div>
 
               <div class="form-group">
-                <label>Recipient Receives</label>
+                <label for="p2p-tgt-curr">Recipient Receives</label>
                 <select id="p2p-tgt-curr" class="form-control select-control">
-                  <option value="GHS" selected>GHS (GH₵)</option>
+                  <option value="GHS" selected>GHS (GH&#8373;)</option>
                   <option value="USD">USD ($)</option>
-                  <option value="GBP">GBP (£)</option>
+                  <option value="GBP">GBP (&pound;)</option>
                 </select>
               </div>
             </div>
 
             <div class="form-group">
-              <label>Amount to Send</label>
-              <input type="number" id="p2p-amount" class="form-control" placeholder="50.00" step="0.01">
+              <label for="p2p-amount">Amount to Send</label>
+              <input type="number" id="p2p-amount" class="form-control tabular-nums" placeholder="50.00" step="0.01" min="0.01">
             </div>
 
             <div class="form-group">
-              <label>Transfer Description / Memo</label>
-              <input type="text" id="p2p-desc" class="form-control" placeholder="Ghana Remittance Support">
+              <label for="p2p-desc">Transfer Description / Memo</label>
+              <input type="text" id="p2p-desc" class="form-control" placeholder="Ghana Remittance Support" maxlength="200">
             </div>
 
-            <button id="btn-send-p2p" class="btn btn-primary" style="width:100%;">
-              <i class="fas fa-paper-plane"></i> Send Instant Transfer
+            <button type="button" id="btn-send-p2p" class="btn btn-primary btn-block">
+              <i class="fas fa-paper-plane" aria-hidden="true"></i> Send Instant Transfer
             </button>
-          </div>
+          </section>
 
           <!-- PDF Monthly Statement Generator -->
-          <div class="panel" id="statements">
+          <section class="panel" id="statements" aria-labelledby="statements-title">
             <div class="panel-header">
-              <h3><i class="fas fa-file-pdf" style="color:var(--accent-rose);"></i> PDF Statement Generator</h3>
+              <h2 id="statements-title"><i class="fas fa-file-pdf text-rose" aria-hidden="true"></i> PDF Statement Generator</h2>
               <span class="currency-badge badge-ghs">ReportLab</span>
             </div>
 
-            <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:14px;">
-              Compiles transactions into a certified, downloadable bank statement using ReportLab and Celery background workers.
+            <p class="panel-description mb-14">
+              Compiles transactions into a certified, downloadable bank statement using ReportLab and asynchronous workers.
             </p>
 
             <div class="form-group">
-              <label>Choose Account Wallet</label>
+              <label for="stmt-wallet-select">Choose Account Wallet</label>
               <select id="stmt-wallet-select" class="form-control select-control">
-                <option>Loading wallets...</option>
+                <option value="">Loading wallets...</option>
               </select>
             </div>
 
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+            <div class="two-col-row">
               <div class="form-group">
-                <label>From Date</label>
+                <label for="stmt-start-date">From Date</label>
                 <input type="date" id="stmt-start-date" class="form-control">
               </div>
               <div class="form-group">
-                <label>To Date</label>
+                <label for="stmt-end-date">To Date</label>
                 <input type="date" id="stmt-end-date" class="form-control">
               </div>
             </div>
 
-            <button id="btn-generate-statement" class="btn btn-outline" style="width:100%;">
-              <i class="fas fa-file-pdf"></i> Generate Monthly Statement
+            <button type="button" id="btn-generate-statement" class="btn btn-outline btn-block">
+              <i class="fas fa-file-pdf" aria-hidden="true"></i> Generate Monthly Statement
             </button>
 
-            <div id="stmt-status-box" style="margin-top:14px; display:none;"></div>
-          </div>
+            <div id="stmt-status-box" class="stmt-status-box" role="status" aria-live="polite" hidden></div>
+          </section>
 
         </div>
 
@@ -362,46 +388,94 @@
     </main>
   </div>
 
-  <!-- Deposit Funds Modal -->
-  <div class="modal-overlay" id="deposit-modal">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3><i class="fas fa-money-bill-wave" style="color:var(--accent-emerald);"></i> Fund Account Wallet</h3>
-        <button class="modal-close" onclick="closeDepositModal()">&times;</button>
-      </div>
+  <!-- Native Modal Dialog: Deposit Funds -->
+  <dialog id="deposit-modal" class="app-dialog" closedby="any" aria-labelledby="deposit-modal-title">
+    <div class="modal-header">
+      <h1 id="deposit-modal-title"><i class="fas fa-money-bill-wave text-emerald" aria-hidden="true"></i> Fund Account Wallet</h1>
+      <form method="dialog">
+        <button type="submit" class="modal-close" value="cancel" aria-label="Close deposit dialog">&times;</button>
+      </form>
+    </div>
 
+    <form id="deposit-form" novalidate>
       <div class="form-group">
-        <label>Deposit Currency</label>
+        <label for="deposit-currency">Deposit Currency</label>
         <select id="deposit-currency" class="form-control select-control">
           <option value="USD">USD - US Dollar ($)</option>
-          <option value="GHS">GHS - Ghanaian Cedi (GH₵)</option>
-          <option value="GBP">GBP - British Pound (£)</option>
+          <option value="GHS">GHS - Ghanaian Cedi (GH&#8373;)</option>
+          <option value="GBP">GBP - British Pound (&pound;)</option>
         </select>
       </div>
 
       <div class="form-group">
-        <label>Amount</label>
-        <input type="number" id="deposit-amount" class="form-control" placeholder="500.00" step="0.01" min="1">
+        <label for="deposit-amount">Amount</label>
+        <input type="number" id="deposit-amount" class="form-control tabular-nums" placeholder="500.00" step="0.01" min="0.01" autofocus required>
       </div>
 
       <div class="form-group">
-        <label>Funding Source</label>
-        <input type="text" id="deposit-desc" class="form-control" value="International Bank Wire Inflow">
+        <label for="deposit-desc">Funding Source</label>
+        <input type="text" id="deposit-desc" class="form-control" value="International Bank Wire Inflow" maxlength="200">
       </div>
 
-      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
-        <button class="btn btn-outline" onclick="closeDepositModal()">Cancel</button>
-        <button class="btn btn-primary" id="btn-submit-deposit">
-          <i class="fas fa-check"></i> Complete Deposit
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="btn-cancel-deposit">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="btn-submit-deposit">
+          <i class="fas fa-check" aria-hidden="true"></i> Complete Deposit
         </button>
       </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal Dialog: Account Sign In / Register / Switch User -->
+  <dialog id="auth-modal" class="app-dialog" closedby="any" aria-labelledby="auth-modal-title">
+    <div class="modal-header">
+      <h1 id="auth-modal-title"><i class="fas fa-shield-halved icon-primary" aria-hidden="true"></i> Account Session</h1>
+      <form method="dialog">
+        <button type="submit" class="modal-close" value="cancel" aria-label="Close account dialog">&times;</button>
+      </form>
     </div>
-  </div>
 
-  <!-- Toast Notification Container -->
-  <div class="toast-container" id="toast-container"></div>
+    <div class="quick-demo-accounts">
+      <span class="quick-demo-label">Quick Demo Switch:</span>
+      <div class="quick-demo-buttons">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-demo-kofi">Kofi Mensah (Sender)</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-demo-ama">Ama Boateng (Peer)</button>
+      </div>
+    </div>
 
-  <!-- App Script -->
+    <div class="auth-tabs" role="tablist" aria-label="Authentication Mode">
+      <button type="button" role="tab" aria-selected="true" class="auth-tab active" id="tab-login">Sign In</button>
+      <button type="button" role="tab" aria-selected="false" class="auth-tab" id="tab-register">Create Account</button>
+    </div>
+
+    <form id="auth-form" novalidate>
+      <div class="form-group" id="auth-name-group" hidden>
+        <label for="auth-full-name">Full Name</label>
+        <input type="text" id="auth-full-name" class="form-control" placeholder="Kwame Asante" autocomplete="name">
+      </div>
+
+      <div class="form-group">
+        <label for="auth-email">Email Address</label>
+        <input type="email" id="auth-email" class="form-control" placeholder="you@example.com" autocomplete="email" autofocus required>
+      </div>
+
+      <div class="form-group">
+        <label for="auth-password">Password</label>
+        <input type="password" id="auth-password" class="form-control" placeholder="Minimum 6 characters" autocomplete="current-password" minlength="6" maxlength="72" required>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="btn-sign-out">Sign Out</button>
+        <button type="submit" class="btn btn-primary" id="btn-auth-submit">
+          <i class="fas fa-right-to-bracket" aria-hidden="true"></i> Sign In
+        </button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Accessible Live Toast Container -->
+  <div class="toast-container" id="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
+
   <script src="/static/js/app.js"></script>
 </body>
 </html>

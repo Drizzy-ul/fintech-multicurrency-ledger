@@ -1,6 +1,7 @@
-import os
 import logging
+from collections import OrderedDict
 from datetime import datetime, date, timezone
+from typing import Optional
 from celery import Celery
 from app.config import settings
 import app.database
@@ -31,27 +32,45 @@ celery_app.conf.update(
     }
 )
 
-# In-memory fallback task status store for when Celery worker/Redis is not running
-TASK_STATUS_STORE = {}
+MAX_TRACKED_TASKS = 500
+TASK_STATUS_STORE: "OrderedDict[str, dict]" = OrderedDict()
+
+
+def record_task_status(task_id: str, payload: dict) -> None:
+    """Stores task state while bounding memory usage to MAX_TRACKED_TASKS entries."""
+    if task_id in TASK_STATUS_STORE:
+        existing = TASK_STATUS_STORE.pop(task_id)
+        if "user_id" in existing and payload.get("user_id") is None:
+            payload["user_id"] = existing["user_id"]
+    TASK_STATUS_STORE[task_id] = payload
+    while len(TASK_STATUS_STORE) > MAX_TRACKED_TASKS:
+        TASK_STATUS_STORE.popitem(last=False)
 
 
 @celery_app.task(bind=True, name="tasks.generate_pdf_statement")
-def generate_pdf_statement_task(self, wallet_id: int, start_date_str: str, end_date_str: str):
+def generate_pdf_statement_task(
+    self,
+    wallet_id: int,
+    start_date_str: str,
+    end_date_str: str,
+    user_id: Optional[int] = None
+):
     """
     Celery background worker task to compile and render a PDF statement.
     """
     task_id = self.request.id if hasattr(self, "request") and self.request and self.request.id else "local_task"
     logger.info(f"Starting PDF generation task {task_id} for wallet {wallet_id}")
-    
+
     start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
     end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
 
-    TASK_STATUS_STORE[task_id] = {
+    record_task_status(task_id, {
         "status": "PROCESSING",
         "task_id": task_id,
         "wallet_id": wallet_id,
+        "user_id": user_id,
         "started_at": datetime.now(timezone.utc).isoformat()
-    }
+    })
 
     db = app.database.SessionLocal()
     try:
@@ -66,6 +85,8 @@ def generate_pdf_statement_task(self, wallet_id: int, start_date_str: str, end_d
         result_data = {
             "status": "SUCCESS",
             "task_id": task_id,
+            "wallet_id": wallet_id,
+            "user_id": user_id,
             "filename": filename,
             "filepath": filepath,
             "file_size_bytes": file_size,
@@ -73,7 +94,7 @@ def generate_pdf_statement_task(self, wallet_id: int, start_date_str: str, end_d
             "download_url": f"/api/v1/statements/download/{filename}"
         }
 
-        TASK_STATUS_STORE[task_id] = result_data
+        record_task_status(task_id, result_data)
         logger.info(f"Statement generated successfully: {filename} ({file_size} bytes)")
         return result_data
 
@@ -82,25 +103,34 @@ def generate_pdf_statement_task(self, wallet_id: int, start_date_str: str, end_d
         error_data = {
             "status": "FAILED",
             "task_id": task_id,
+            "wallet_id": wallet_id,
+            "user_id": user_id,
             "error": str(exc),
             "failed_at": datetime.now(timezone.utc).isoformat()
         }
-        TASK_STATUS_STORE[task_id] = error_data
+        record_task_status(task_id, error_data)
         raise exc
     finally:
         db.close()
 
 
-def run_statement_task_sync_or_async(wallet_id: int, start_date: date, end_date: date, task_id: str):
+def run_statement_task_sync_or_async(
+    wallet_id: int,
+    start_date: date,
+    end_date: date,
+    task_id: str,
+    user_id: Optional[int] = None
+):
     """
-    Synchronous / BackgroundTasks fallback runner for development or when Celery broker is offline.
+    FastAPI BackgroundTasks fallback runner when no Celery worker is active.
     """
-    TASK_STATUS_STORE[task_id] = {
+    record_task_status(task_id, {
         "status": "PROCESSING",
         "task_id": task_id,
         "wallet_id": wallet_id,
+        "user_id": user_id,
         "started_at": datetime.now(timezone.utc).isoformat()
-    }
+    })
     db = app.database.SessionLocal()
     try:
         filepath, filename, file_size = PDFStatementService.generate_statement_pdf(
@@ -113,21 +143,25 @@ def run_statement_task_sync_or_async(wallet_id: int, start_date: date, end_date:
         result_data = {
             "status": "SUCCESS",
             "task_id": task_id,
+            "wallet_id": wallet_id,
+            "user_id": user_id,
             "filename": filename,
             "filepath": filepath,
             "file_size_bytes": file_size,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "download_url": f"/api/v1/statements/download/{filename}"
         }
-        TASK_STATUS_STORE[task_id] = result_data
+        record_task_status(task_id, result_data)
         return result_data
     except Exception as exc:
-        TASK_STATUS_STORE[task_id] = {
+        record_task_status(task_id, {
             "status": "FAILED",
             "task_id": task_id,
+            "wallet_id": wallet_id,
+            "user_id": user_id,
             "error": str(exc),
             "failed_at": datetime.now(timezone.utc).isoformat()
-        }
+        })
         raise exc
     finally:
         db.close()

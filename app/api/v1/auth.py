@@ -18,16 +18,22 @@ def register_user(payload: UserRegister, db: Session = Depends(get_db)):
     """
     Registers a new user and automatically initializes their GHS, USD, and GBP wallets.
     """
-    existing_user = db.query(User).filter(func.lower(User.email) == payload.email.lower()).first()
+    normalized_email = payload.email.strip().lower()
+    existing_user = db.query(User).filter(func.lower(User.email) == normalized_email).first()
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="An account with this email already exists."
         )
 
+    try:
+        hashed_pw = AuthService.get_password_hash(payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
     user = User(
-        email=payload.email.lower(),
-        hashed_password=AuthService.get_password_hash(payload.password),
+        email=normalized_email,
+        hashed_password=hashed_pw,
         full_name=payload.full_name,
         is_active=True
     )
@@ -35,9 +41,7 @@ def register_user(payload: UserRegister, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
 
-    # Initialize GHS, USD, GBP wallets for the user
     LedgerService.initialize_user_wallets(db, user)
-
     return user
 
 
@@ -46,12 +50,17 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
     """
     Standard JSON login endpoint returning a JWT bearer token.
     """
-    user = db.query(User).filter(func.lower(User.email) == payload.email.lower()).first()
+    user = db.query(User).filter(func.lower(User.email) == payload.email.strip().lower()).first()
     if not user or not AuthService.verify_password(payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is inactive"
         )
 
     access_token = AuthService.create_access_token(data={"sub": user.email, "user_id": user.id})
@@ -66,12 +75,17 @@ def login_for_access_token(
     """
     OAuth2 compatible token login for Swagger UI documentation.
     """
-    user = db.query(User).filter(func.lower(User.email) == form_data.username.lower()).first()
+    user = db.query(User).filter(func.lower(User.email) == form_data.username.strip().lower()).first()
     if not user or not AuthService.verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is inactive"
         )
 
     access_token = AuthService.create_access_token(data={"sub": user.email, "user_id": user.id})
