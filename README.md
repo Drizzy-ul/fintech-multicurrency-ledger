@@ -4,7 +4,7 @@
 
 ### Production-Grade Double-Entry Bookkeeping Backend with Live FX Engine, Celery PDF Generation & Pessimistic Concurrency
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7.svg?logo=render&logoColor=white)](https://fintech-multicurrency-ledger.onrender.com)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-000000.svg?logo=vercel&logoColor=white)](https://multicurrency-ledger.vercel.app)
 [![CI Status](https://github.com/Drizzy-ul/fintech-multicurrency-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/Drizzy-ul/fintech-multicurrency-ledger/actions)
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
@@ -23,11 +23,11 @@
 
 ## Live Deployment
 
-- **Interactive Dashboard:** https://fintech-multicurrency-ledger.onrender.com
-- **Swagger / OpenAPI Docs:** https://fintech-multicurrency-ledger.onrender.com/docs
-- **Health Check:** https://fintech-multicurrency-ledger.onrender.com/health
+- **Interactive Dashboard:** https://multicurrency-ledger.vercel.app
+- **Swagger / OpenAPI Docs:** https://multicurrency-ledger.vercel.app/docs
+- **Health Check:** https://multicurrency-ledger.vercel.app/health
 
-> *Note: Hosted on Render's free tier — if the service has been idle, the first request may take ~30 seconds to wake.*
+> *Note: Hosted on Vercel with Neon Serverless Postgres.*
 
 ---
 

@@ -294,7 +294,7 @@ class PDFStatementService:
                     sub_style
                 ),
                 Paragraph(
-                    f"<b>Statement Period:</b> {start_date.strftime('%b %d, %Y')} - {end_date.strftime('%b %d, %Y')}<br/>"
+                    f"<b>Statement Period:</b> {start_date.strftime('%b %d, %Y')} to {end_date.strftime('%b %d, %Y')}<br/>"
                     f"<b>Generated On:</b> {now_str}<br/>"
                     f"<b>Currency:</b> {html.escape(currency)} ({sym_display})",
                     sub_style
