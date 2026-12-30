@@ -384,7 +384,7 @@ async function refreshWallets() {
     state.wallets.forEach((w) => {
       const opt = document.createElement('option');
       opt.value = String(w.id);
-      opt.textContent = `${w.currency} Wallet (#${w.id}) — Bal: ${formatMoney(w.balance, w.currency)}`;
+      opt.textContent = `${w.currency} Wallet (#${w.id}): Bal ${formatMoney(w.balance, w.currency)}`;
       elements.stmtWalletSelect.appendChild(opt);
     });
     if (previousSelection && state.wallets.some((w) => String(w.id) === previousSelection)) {
@@ -441,7 +441,7 @@ async function refreshLedgerHistory() {
       tdBal.className = 'tabular-nums text-muted';
       tdBal.textContent = p.balance_after !== null && p.balance_after !== undefined
         ? formatMoney(p.balance_after, p.currency)
-        : '—';
+        : 'N/A';
 
       tr.append(thTime, tdCurr, tdLeg, tdAmt, tdBal);
       elements.ledgerTableBody.appendChild(tr);
