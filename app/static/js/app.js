@@ -1,5 +1,5 @@
 /**
- * Antigravity FinTech - Interactive Multi-Currency Ledger Application
+ * LedgerFlow: Interactive Multi-Currency Ledger Application
  * Hardened against DOM XSS (zero untrusted innerHTML sinks), accessible native <dialog> modals,
  * authenticated PDF Blob downloads, and strict quote consistency.
  */
@@ -8,12 +8,12 @@ const API_BASE = '/api/v1';
 
 const DEMO_USERS = {
   sender: {
-    email: 'demo.developer@antigravity.io',
+    email: 'demo.developer@ledgerflow.demo',
     password: 'FintechDev2026!',
     full_name: 'Kofi Mensah',
   },
   peer: {
-    email: 'ama.boateng@antigravity.io',
+    email: 'ama.boateng@ledgerflow.demo',
     password: 'FintechPeer2026!',
     full_name: 'Ama Boateng',
   },
