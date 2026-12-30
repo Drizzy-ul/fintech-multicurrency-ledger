@@ -25,11 +25,13 @@ from app.tasks.celery_app import (
 )
 from app.api.deps import get_current_user
 from app.config import settings
+from app.services.pdf_service import PDFStatementService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/statements", tags=["PDF Statements"])
 
-STATEMENT_FILENAME_RE = re.compile(r"^statement_(\d+)_[A-Z]{3}_\d{8}_\d{8}\.pdf$")
+STATEMENT_FILENAME_RE = re.compile(r"^statement_(\d+)_([A-Z]{3})_(\d{8})_(\d{8})\.pdf$")
+STATELESS_TASK_ID_RE = re.compile(r"^stmt_(\d+)_([A-Z]{3})_(\d{8})_(\d{8})_[0-9a-f]{8}$")
 
 
 def is_celery_worker_ready() -> bool:
@@ -90,7 +92,15 @@ def generate_statement(
             detail="Start date cannot be after end date."
         )
 
-    task_id = f"stmt_{uuid.uuid4().hex[:16]}"
+    is_serverless = bool(os.environ.get("VERCEL"))
+    if is_serverless:
+        task_id = (
+            f"stmt_{current_user.id}_{wallet.currency.upper()}_"
+            f"{payload.start_date.strftime('%Y%m%d')}_{payload.end_date.strftime('%Y%m%d')}_"
+            f"{uuid.uuid4().hex[:8]}"
+        )
+    else:
+        task_id = f"stmt_{uuid.uuid4().hex[:16]}"
 
     record_task_status(task_id, {
         "status": "QUEUED",
@@ -100,7 +110,16 @@ def generate_statement(
         "created_at": datetime.now(timezone.utc).isoformat()
     })
 
-    if is_celery_worker_ready():
+    if is_serverless:
+        run_statement_task_sync_or_async(
+            payload.wallet_id,
+            payload.start_date,
+            payload.end_date,
+            task_id,
+            current_user.id,
+        )
+        status_msg = "Compiled PDF statement synchronously"
+    elif is_celery_worker_ready():
         try:
             celery_task = generate_pdf_statement_task.apply_async(
                 args=[
@@ -216,6 +235,27 @@ def check_statement_status(
         except Exception:
             pass
 
+    # Stateless serverless fallback: reconstruct statement metadata from deterministic task_id
+    stateless_match = STATELESS_TASK_ID_RE.match(task_id)
+    if stateless_match:
+        owner_id = int(stateless_match.group(1))
+        if owner_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to access this statement task."
+            )
+        currency, start_str, end_str = stateless_match.group(2), stateless_match.group(3), stateless_match.group(4)
+        filename = f"statement_{owner_id}_{currency}_{start_str}_{end_str}.pdf"
+        return {
+            "task_id": task_id,
+            "status": "SUCCESS",
+            "filename": filename,
+            "file_size_bytes": None,
+            "generated_at": datetime.now(timezone.utc),
+            "download_url": f"/api/v1/statements/download/{filename}",
+            "error": None
+        }
+
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Statement task '{task_id}' not found."
@@ -225,10 +265,12 @@ def check_statement_status(
 @router.get("/download/{filename}")
 def download_statement_pdf(
     filename: str,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
 ):
     """
     Downloads a compiled PDF statement after strictly verifying filename format and account ownership.
+    On stateless serverless runtimes, regenerates the PDF on demand if /tmp was recycled.
     """
     safe_filename = os.path.basename(filename)
     match = STATEMENT_FILENAME_RE.match(safe_filename)
@@ -247,11 +289,38 @@ def download_statement_pdf(
 
     storage_root = os.path.abspath(settings.STORAGE_DIR)
     filepath = os.path.abspath(os.path.join(storage_root, safe_filename))
-    if not filepath.startswith(storage_root + os.sep) or not os.path.exists(filepath):
+    if not filepath.startswith(storage_root + os.sep):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Statement PDF file not found or expired."
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid statement filename."
         )
+
+    if not os.path.exists(filepath):
+        if os.environ.get("VERCEL"):
+            currency, start_str, end_str = match.group(2), match.group(3), match.group(4)
+            wallet = db.query(Wallet).filter(
+                Wallet.user_id == current_user.id,
+                Wallet.currency == currency
+            ).first()
+            if not wallet:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Wallet for statement not found."
+                )
+            start_dt = datetime.strptime(start_str, "%Y%m%d").date()
+            end_dt = datetime.strptime(end_str, "%Y%m%d").date()
+            filepath, _, _ = PDFStatementService.generate_statement_pdf(
+                db=db,
+                wallet_id=wallet.id,
+                start_date=start_dt,
+                end_date=end_dt,
+                output_dir=settings.STORAGE_DIR
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Statement PDF file not found or expired."
+            )
 
     return FileResponse(
         path=filepath,

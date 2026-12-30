@@ -1,3 +1,4 @@
+import os
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -32,8 +33,8 @@ class Settings(BaseSettings):
     FX_CACHE_TTL_SECONDS: int = 300  # 5 minutes
     QUOTE_VALIDITY_SECONDS: int = 60  # 60 seconds guaranteed rate lock
 
-    # PDF Storage Path
-    STORAGE_DIR: str = "./storage/statements"
+    # PDF Storage Path (use /tmp on read-only serverless filesystems like Vercel)
+    STORAGE_DIR: str = "/tmp/statements" if os.environ.get("VERCEL") else "./storage/statements"
 
     # Supported Currencies
     SUPPORTED_CURRENCIES: List[str] = ["USD", "GHS", "GBP"]
