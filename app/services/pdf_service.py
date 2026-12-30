@@ -266,7 +266,7 @@ class PDFStatementService:
         # 1. Header Banner
         header_data = [
             [
-                Paragraph("<b>ANTIGRAVITY FINTECH</b><br/><font size=8 color='#718096'>Global Multi-Currency Ledger Systems</font>", brand_style),
+                Paragraph("<b>LEDGERFLOW</b><br/><font size=8 color='#718096'>Multi-Currency Double-Entry Ledger</font>", brand_style),
                 Paragraph("OFFICIAL ACCOUNT STATEMENT", header_title_style)
             ]
         ]
@@ -394,9 +394,9 @@ class PDFStatementService:
 
         # 5. Footer Notice
         footer_notice = Paragraph(
-            "<font size=7 color='#718096'>This document is an electronically generated statement certified by Antigravity FinTech Ledger Engine. "
+            "<font size=7 color='#718096'>This document is an electronically generated statement certified by the LedgerFlow Double-Entry Engine. "
             "All transactions are verified and backed by strict double-entry ledger balance invariants. "
-            "Questions? Contact support@antigravity-fintech.io.</font>",
+            "Questions? Contact support@ledgerflow.demo.</font>",
             sub_style
         )
         elements.append(KeepTogether([footer_notice]))
